@@ -7,6 +7,7 @@
     }
   },
   "rewrites": [
+    { "source": "/api/materials", "destination": "/api/materials/list" },
     { "source": "/updates", "destination": "/" },
     { "source": "/tutorials", "destination": "/" },
     { "source": "/result-pins", "destination": "/" },

@@ -144,7 +144,7 @@ async function handleClaim(req, res) {
 
 module.exports = handle(async function (req, res) {
     const segment = getSegment(req);
-    if (!segment) {
+    if (!segment || segment === 'list') {
         return handleList(req, res);
     }
     if (segment === 'checkout') {return handleCheckout(req, res);}
