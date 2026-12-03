@@ -329,11 +329,11 @@ function loadMyPinHistory() {
                     if (!asset || !asset.ref) {return;}
                     var a = document.createElement('a');
                     a.href = asset.ref;
-                    a.target = '_blank';
                     a.rel = 'noopener noreferrer';
                     a.className = 'btn-buy';
                     a.style.cssText = 'display:inline-block; text-decoration:none; width:auto; padding:8px 12px; font-size:13px;';
                     a.textContent = 'Download: ' + (asset.label || asset.filename || 'File');
+                    a.onclick = function (e) { e.preventDefault(); forceDownload(asset.ref, asset.filename || asset.label || 'material.pdf'); };
                     links.appendChild(a);
                 });
                 card.appendChild(links);
@@ -566,6 +566,29 @@ function renderExams() {
 // JAMB Novels - fetched from utmelab materials proxy via our serverless API.
 var jambNovelsCache = null;
 
+function forceDownload(url, filename) {
+    var name = String(filename || 'download').replace(/[\\/:*?"<>|]+/g, '_').trim() || 'download';
+    fetch(url, { mode: 'cors' })
+        .then(function (res) {
+            if (!res.ok) {throw new Error('Download failed');}
+            return res.blob();
+        })
+        .then(function (blob) {
+            var blobUrl = URL.createObjectURL(blob);
+            var a = document.createElement('a');
+            a.href = blobUrl;
+            a.download = name;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            setTimeout(function () { URL.revokeObjectURL(blobUrl); }, 1000);
+        })
+        .catch(function () {
+            // Fallback: open in new tab if blob download fails (CORS etc.)
+            window.open(url, '_blank', 'noopener');
+        });
+}
+
 function renderJambNovels(materials) {
     var grid = document.getElementById('novels-grid');
     if (!grid) {return;}
@@ -619,11 +642,11 @@ function renderJambNovels(materials) {
             if (primary && primary.ref) {
                 var link = document.createElement('a');
                 link.href = primary.ref;
-                link.target = '_blank';
                 link.rel = 'noopener noreferrer';
                 link.className = 'btn-buy';
                 link.style.cssText = 'display:inline-block; text-decoration:none; width:auto; padding:10px 16px; font-size:14px;';
-                link.textContent = 'Download / View';
+                link.textContent = 'Download';
+                link.onclick = function (e) { e.preventDefault(); forceDownload(primary.ref, primary.filename || primary.label || 'material.pdf'); };
                 card.appendChild(link);
             } else {
                 var unavailable = document.createElement('p');
@@ -642,11 +665,11 @@ function renderJambNovels(materials) {
                     if (!asset || !asset.ref) {return;}
                     var ownedLink = document.createElement('a');
                     ownedLink.href = asset.ref;
-                    ownedLink.target = '_blank';
                     ownedLink.rel = 'noopener noreferrer';
                     ownedLink.className = 'btn-buy';
                     ownedLink.style.cssText = 'display:inline-block; text-decoration:none; width:auto; padding:10px 16px; font-size:14px; margin:2px 0;';
                     ownedLink.textContent = 'Download: ' + (asset.label || asset.filename || 'File');
+                    ownedLink.onclick = function (e) { e.preventDefault(); forceDownload(asset.ref, asset.filename || asset.label || 'material.pdf'); };
                     card.appendChild(ownedLink);
                 });
             } else {
@@ -1520,11 +1543,11 @@ function showMaterialPurchaseSuccess(data) {
                 if (!asset || !asset.ref) {return;}
                 var a = document.createElement('a');
                 a.href = asset.ref;
-                a.target = '_blank';
                 a.rel = 'noopener noreferrer';
                 a.className = 'btn-buy';
                 a.style.cssText = 'display:inline-block; text-decoration:none; width:auto; padding:10px 16px; font-size:14px;';
                 a.textContent = 'Download: ' + (asset.label || asset.filename || 'File');
+                a.onclick = function (e) { e.preventDefault(); forceDownload(asset.ref, asset.filename || asset.label || 'material.pdf'); };
                 downloads.appendChild(a);
             });
         }
