@@ -130,6 +130,27 @@
         </div>
     </main>
 
+    <main id="page-novels" style="display: none; padding: 40px 5%; max-width: 1100px; margin: 0 auto;">
+        <button class="btn-back" onclick="showPage('home')"><i class="fas fa-arrow-left"></i> Back</button>
+        <h2 class="section-title">JAMB Novels &amp; Literature Texts</h2>
+        <p style="text-align:center; color:#666; margin-top:-10px; margin-bottom:25px;">Recommended JAMB reading materials. Buy or download instantly.</p>
+
+        <div style="background:#f8f9fa; padding:18px; border-radius:8px; margin-bottom:20px; max-width:520px; margin-left:auto; margin-right:auto;">
+            <label for="novel-email" style="display:block; font-weight:600; margin-bottom:6px;">Email address (for paid materials)</label>
+            <input type="email" id="novel-email" autocomplete="email" placeholder="you@example.com" style="width:100%; padding:12px; border:1px solid #ccc; border-radius:5px; box-sizing:border-box;">
+        </div>
+
+        <p id="novels-status" role="status" aria-live="polite" style="text-align:center; color:#666; margin-bottom:15px;"></p>
+        <div id="novels-grid" class="exam-grid"></div>
+
+        <div id="novel-purchase-success" style="display:none; background:white; padding:25px; border-radius:10px; box-shadow:0 4px 15px rgba(0,0,0,0.1); margin-top:25px; text-align:center;">
+            <h3 style="color:green;">Payment Successful!</h3>
+            <p id="novel-purchase-title" style="font-weight:600; color:var(--primary-blue);"></p>
+            <div id="novel-purchase-downloads" style="display:flex; flex-wrap:wrap; gap:10px; justify-content:center; margin:20px 0;"></div>
+            <p id="novel-purchase-reference" style="font-size:12px; color:#888;"></p>
+        </div>
+    </main>
+
     <main id="page-packages" style="display: none; padding: 40px 5%;">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:20px;">
             <button class="btn-back" onclick="showPage('home')"><i class="fas fa-arrow-left"></i> Back</button>

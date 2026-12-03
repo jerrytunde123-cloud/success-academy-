@@ -27,7 +27,8 @@ const PAGE_ROUTES = {
     results: '/result-pins',
     packages: '/packages',
     history: '/my-pins',
-    verify: '/view-content'
+    verify: '/view-content',
+    novels: '/jamb-novels'
 };
 const ROUTE_PAGES = {
     '/': 'home',
@@ -36,7 +37,8 @@ const ROUTE_PAGES = {
     '/result-pins': 'results',
     '/packages': 'packages',
     '/my-pins': 'history',
-    '/view-content': 'verify'
+    '/view-content': 'verify',
+    '/jamb-novels': 'novels'
 };
 
 function currentPath() {
@@ -187,7 +189,7 @@ function readPendingPayments() {
         }
     }
     if (pending.some(function (item) {
-        return !item || typeof item.reference !== 'string' || !/^SA_[A-F0-9]{16,64}$/i.test(item.reference);
+        return !item || typeof item.reference !== 'string' || !/^(SA|MAT|RES|TUT)_[A-F0-9]{16,64}$/i.test(item.reference);
     })) {
         throw new Error('Saved payment recovery details are invalid.');
     }
@@ -236,43 +238,109 @@ function loadMyPinHistory() {
         return;
     }
     pending.forEach(function (payment) {
+        var isMaterial = /^MAT_/i.test(String(payment.reference || ''));
         var recovery = document.createElement('div');
         recovery.style.cssText = 'background:#fff4e5;border:1px solid #f0ad4e;padding:15px;margin-bottom:15px;border-radius:8px;';
         var recoveryText = document.createElement('p');
-        recoveryText.textContent = 'Payment ' + payment.reference + ' may need PIN confirmation. Retry safely; completed payments return the same PIN.';
+        recoveryText.textContent = isMaterial
+            ? 'Payment ' + payment.reference + ' may need confirmation. Retry safely to unlock your material.'
+            : 'Payment ' + payment.reference + ' may need PIN confirmation. Retry safely; completed payments return the same PIN.';
         var recoveryButton = document.createElement('button');
         recoveryButton.type = 'button';
         recoveryButton.className = 'btn-buy';
-        recoveryButton.textContent = 'Recover PIN';
+        recoveryButton.textContent = isMaterial ? 'Recover Access' : 'Recover PIN';
         recoveryButton.onclick = function () {
             withButtonLoading(recoveryButton, 'Checking payment...', function () {
-                return claimPayment(payment.reference, 0).then(loadMyPinHistory);
+                var claim = isMaterial ? claimMaterialPayment(payment.reference, 0) : claimPayment(payment.reference, 0);
+                return Promise.resolve(claim).then(loadMyPinHistory);
             });
         };
         recovery.appendChild(recoveryText);
         recovery.appendChild(recoveryButton);
         container.appendChild(recovery);
     });
-    if (history.length === 0) {
+    var materials = [];
+    try {
+        var matRaw = localStorage.getItem('sa_my_materials');
+        materials = matRaw ? JSON.parse(matRaw) : [];
+        if (!Array.isArray(materials)) {materials = [];}
+    } catch (_err) {
+        materials = [];
+    }
+
+    if (history.length === 0 && materials.length === 0) {
         var empty = document.createElement('p');
         empty.style.textAlign = 'center';
         empty.style.color = '#666';
         empty.textContent = pending.length
-            ? 'Your PIN will appear here after payment is confirmed.'
-            : 'You have not purchased any PINs on this device yet.';
+            ? 'Your purchases will appear here after payment is confirmed.'
+            : 'You have not purchased any PINs or materials on this device yet.';
         container.appendChild(empty);
         return;
     }
-    history.slice().reverse().forEach(function (item) {
-        var date = new Date(item.date).toLocaleDateString();
-        var subjects = Array.isArray(item.subjects) ? item.subjects.join(', ') : '';
-        var examName = item.examName || 'Unknown Exam';
-        container.innerHTML += '<div style="background:white; border:1px solid #ddd; padding:15px; margin-bottom:10px; border-radius:8px; display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">' +
-            '<div><h4 style="color:var(--primary-blue); margin-bottom:5px;">' + escapeHtml(examName) + ' <span style="font-size:12px; color:#666;">(' + escapeHtml(date) + ')</span></h4>' +
-            '<p style="font-size:14px; color:#444;"><strong>Subjects:</strong> ' + escapeHtml(subjects) + '</p></div>' +
-            '<div style="text-align:center;"><h3 style="color:green; letter-spacing:2px; margin-bottom:5px;">' + escapeHtml(item.pin) + '</h3>' +
-            '<button onclick="withButtonLoading(this, \'Copying...\', () => copyToClipboard(' + JSON.stringify(String(item.pin)).replace(/"/g, '&quot;') + '))" style="background:#25D366; color:white; border:none; padding:5px 10px; border-radius:3px; cursor:pointer; font-size:12px;">Copy PIN</button></div></div>';
-    });
+
+    if (history.length > 0) {
+        var pinsHeader = document.createElement('h3');
+        pinsHeader.style.cssText = 'color:var(--primary-blue); margin:20px 0 10px;';
+        pinsHeader.textContent = 'Exam PINs';
+        container.appendChild(pinsHeader);
+
+        history.slice().reverse().forEach(function (item) {
+            var date = new Date(item.date).toLocaleDateString();
+            var subjects = Array.isArray(item.subjects) ? item.subjects.join(', ') : '';
+            var examName = item.examName || 'Unknown Exam';
+            var card = document.createElement('div');
+            card.style.cssText = 'background:white; border:1px solid #ddd; padding:15px; margin-bottom:10px; border-radius:8px; display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;';
+            card.innerHTML = '<div><h4 style="color:var(--primary-blue); margin-bottom:5px;">' + escapeHtml(examName) + ' <span style="font-size:12px; color:#666;">(' + escapeHtml(date) + ')</span></h4>' +
+                '<p style="font-size:14px; color:#444;"><strong>Subjects:</strong> ' + escapeHtml(subjects) + '</p></div>' +
+                '<div style="text-align:center;"><h3 style="color:green; letter-spacing:2px; margin-bottom:5px;">' + escapeHtml(item.pin) + '</h3>' +
+                '<button style="background:#25D366; color:white; border:none; padding:5px 10px; border-radius:3px; cursor:pointer; font-size:12px;">Copy PIN</button></div>';
+            var copyBtn = card.querySelector('button');
+            copyBtn.onclick = function () { withButtonLoading(copyBtn, 'Copying...', function () { return copyToClipboard(String(item.pin)); }); };
+            container.appendChild(card);
+        });
+    }
+
+    if (materials.length > 0) {
+        var matHeader = document.createElement('h3');
+        matHeader.style.cssText = 'color:var(--primary-blue); margin:20px 0 10px;';
+        matHeader.textContent = 'My Materials';
+        container.appendChild(matHeader);
+
+        materials.slice().reverse().forEach(function (item) {
+            var date = item.date ? new Date(item.date).toLocaleDateString() : '';
+            var card = document.createElement('div');
+            card.style.cssText = 'background:white; border:1px solid #ddd; padding:15px; margin-bottom:10px; border-radius:8px;';
+            var title = document.createElement('h4');
+            title.style.cssText = 'color:var(--primary-blue); margin-bottom:5px;';
+            title.textContent = (item.materialTitle || 'Material') + (date ? ' (' + date + ')' : '');
+            card.appendChild(title);
+
+            var assets = Array.isArray(item.assets) ? item.assets : [];
+            if (assets.length === 0) {
+                var noFile = document.createElement('p');
+                noFile.style.cssText = 'font-size:13px; color:#666;';
+                noFile.textContent = 'No download link saved. Please contact support with reference: ' + (item.reference || '');
+                card.appendChild(noFile);
+            } else {
+                var links = document.createElement('div');
+                links.style.cssText = 'display:flex; flex-wrap:wrap; gap:8px; margin-top:8px;';
+                assets.forEach(function (asset) {
+                    if (!asset || !asset.ref) {return;}
+                    var a = document.createElement('a');
+                    a.href = asset.ref;
+                    a.target = '_blank';
+                    a.rel = 'noopener noreferrer';
+                    a.className = 'btn-buy';
+                    a.style.cssText = 'display:inline-block; text-decoration:none; width:auto; padding:8px 12px; font-size:13px;';
+                    a.textContent = 'Download: ' + (asset.label || asset.filename || 'File');
+                    links.appendChild(a);
+                });
+                card.appendChild(links);
+            }
+            container.appendChild(card);
+        });
+    }
 }
 
 async function copyToClipboard(text) {
@@ -390,6 +458,7 @@ function showPage(pageId, options) {
     if (pageId === 'history') {loadMyPinHistory();}
     if (pageId === 'tutorials') {openTutorialsPage();} // Load tutorials
     if (pageId === 'results') {loadResultProducts(options.resultProduct);}
+    if (pageId === 'novels') {loadJambNovels();}
 
     var links = document.querySelectorAll('nav a[data-page]');
     for (var j = 0; j < links.length; j++) {
@@ -433,6 +502,32 @@ function renderExams() {
         card.appendChild(img); card.appendChild(title); grid.appendChild(card);
     });
 
+    // JAMB Novels - materials served from the utmelab proxy API.
+    (function () {
+        var card = document.createElement('div');
+        card.className = 'exam-card';
+        card.onclick = function () { showPage('novels'); };
+
+        var fallbackImg = 'https://placehold.co/60x60/001f5b/ffcc00?text=JN';
+        var img = document.createElement('img');
+        img.src = 'https://pub-15b5cc5bc7f94a8f8347bce794a773e4.r2.dev/materials/mat_lekki_headmaster_novel/cover.jpg';
+        img.alt = 'JAMB Novels';
+        img.onerror = function () { this.onerror = null; this.src = fallbackImg; };
+
+        var title = document.createElement('h3');
+        title.style.cssText = 'margin-top:10px; color:var(--primary-blue); font-size:16px;';
+        title.textContent = 'JAMB Novels';
+
+        var note = document.createElement('p');
+        note.style.cssText = 'font-size:12px; color:#666; margin:5px 0 0;';
+        note.textContent = 'Read & download recommended novels';
+
+        card.appendChild(img);
+        card.appendChild(title);
+        card.appendChild(note);
+        grid.appendChild(card);
+    }());
+
     // Result-checker PINs are a separate product from answer packages; use a
     // single entry point so the results page can list every available exam PIN.
     (function () {
@@ -466,6 +561,158 @@ function renderExams() {
     tutCard.onclick = function () { showPage('tutorials'); };
     tutCard.innerHTML = '<img src="/assets/tutor-logo.jpg" alt="Tutorials"><h3 style="margin-top:10px; color:var(--primary-blue); font-size:16px;">Tutorials & Classes</h3>';
     grid.appendChild(tutCard);
+}
+
+// JAMB Novels - fetched from utmelab materials proxy via our serverless API.
+var jambNovelsCache = null;
+
+function renderJambNovels(materials) {
+    var grid = document.getElementById('novels-grid');
+    if (!grid) {return;}
+    grid.innerHTML = '';
+
+    if (!materials || materials.length === 0) {
+        grid.innerHTML = '<p style="text-align:center; color:#666; grid-column:1/-1;">No novels are available right now. Please check back later.</p>';
+        return;
+    }
+
+    materials.forEach(function (material) {
+        var card = document.createElement('div');
+        card.className = 'exam-card';
+        card.style.cursor = 'default';
+
+        var cover = material.cover_image || '';
+        var fallbackImg = 'https://placehold.co/120x160/001f5b/ffcc00?text=' + encodeURIComponent((material.title || 'Novel').substring(0, 2));
+        var img = document.createElement('img');
+        img.src = cover || fallbackImg;
+        img.alt = material.title || 'Novel cover';
+        img.style.cssText = 'width:100%; max-width:140px; height:190px; object-fit:cover; border-radius:6px; margin:0 auto 10px; display:block;';
+        img.onerror = function () { this.onerror = null; this.src = fallbackImg; };
+
+        var title = document.createElement('h3');
+        title.style.cssText = 'margin:0 0 6px; color:var(--primary-blue); font-size:15px; line-height:1.3;';
+        title.textContent = material.title || 'Untitled';
+
+        var meta = document.createElement('p');
+        meta.style.cssText = 'font-size:12px; color:#666; margin:0 0 8px;';
+        var metaParts = [];
+        if (material.category) {metaParts.push(material.category);}
+        if (material.subject) {metaParts.push(material.subject);}
+        meta.textContent = metaParts.join(' • ') || 'JAMB Material';
+
+        var desc = document.createElement('p');
+        desc.style.cssText = 'font-size:13px; color:#444; margin:0 0 12px; line-height:1.4;';
+        var preview = material.preview || material.description || '';
+        desc.textContent = preview.length > 140 ? preview.slice(0, 137) + '...' : preview;
+
+        card.appendChild(img);
+        card.appendChild(title);
+        card.appendChild(meta);
+        if (preview) {card.appendChild(desc);}
+
+        var assets = Array.isArray(material.assets) ? material.assets : [];
+        var primary = assets.find(function (a) { return a && a.is_primary && a.ref; }) || assets.find(function (a) { return a && a.ref; });
+        var priceAmount = Number(material.price_amount || 0);
+        var isFree = !Number.isFinite(priceAmount) || priceAmount <= 0;
+
+        if (isFree) {
+            if (primary && primary.ref) {
+                var link = document.createElement('a');
+                link.href = primary.ref;
+                link.target = '_blank';
+                link.rel = 'noopener noreferrer';
+                link.className = 'btn-buy';
+                link.style.cssText = 'display:inline-block; text-decoration:none; width:auto; padding:10px 16px; font-size:14px;';
+                link.textContent = 'Download / View';
+                card.appendChild(link);
+            } else {
+                var unavailable = document.createElement('p');
+                unavailable.style.cssText = 'font-size:12px; color:#888; margin:0;';
+                unavailable.textContent = 'File not available yet.';
+                card.appendChild(unavailable);
+            }
+        } else {
+            var owned = getOwnedMaterial(material.id);
+            if (owned && Array.isArray(owned.assets) && owned.assets.length > 0) {
+                var ownedLabel = document.createElement('p');
+                ownedLabel.style.cssText = 'font-size:12px; color:green; font-weight:600; margin:0 0 8px;';
+                ownedLabel.textContent = 'Purchased';
+                card.appendChild(ownedLabel);
+                owned.assets.forEach(function (asset) {
+                    if (!asset || !asset.ref) {return;}
+                    var ownedLink = document.createElement('a');
+                    ownedLink.href = asset.ref;
+                    ownedLink.target = '_blank';
+                    ownedLink.rel = 'noopener noreferrer';
+                    ownedLink.className = 'btn-buy';
+                    ownedLink.style.cssText = 'display:inline-block; text-decoration:none; width:auto; padding:10px 16px; font-size:14px; margin:2px 0;';
+                    ownedLink.textContent = 'Download: ' + (asset.label || asset.filename || 'File');
+                    card.appendChild(ownedLink);
+                });
+            } else {
+                var price = document.createElement('p');
+                price.style.cssText = 'font-weight:bold; color:#001f5b; margin:0 0 10px;';
+                var currency = String(material.currency || 'NGN').toUpperCase();
+                var displayAmount = currency === 'NGN' ? (priceAmount / 100) : priceAmount;
+                price.textContent = currency + ' ' + Number(displayAmount).toLocaleString();
+                card.appendChild(price);
+
+                var buyBtn = document.createElement('button');
+                buyBtn.type = 'button';
+                buyBtn.className = 'btn-buy';
+                buyBtn.style.cssText = 'width:auto; padding:10px 16px; font-size:14px;';
+                buyBtn.textContent = 'Buy Now';
+                buyBtn.onclick = function () {
+                    withButtonLoading(buyBtn, 'Starting...', function () { return buyMaterial(material.id); });
+                };
+                card.appendChild(buyBtn);
+            }
+        }
+
+        grid.appendChild(card);
+    });
+}
+
+function loadJambNovels() {
+    var grid = document.getElementById('novels-grid');
+    var status = document.getElementById('novels-status');
+    if (!grid) {return;}
+
+    if (jambNovelsCache) {
+        if (status) {status.textContent = '';}
+        renderJambNovels(jambNovelsCache);
+        return;
+    }
+
+    grid.innerHTML = '';
+    if (status) {status.textContent = 'Loading novels...';}
+
+    fetch(API_URL + '/materials', { cache: 'no-store' })
+        .then(function (response) {
+            return response.json().catch(function () { return []; }).then(function (data) {
+                if (!response.ok) {
+                    var msg = (data && data.error) ? data.error : 'Could not load novels.';
+                    throw new Error(msg);
+                }
+                return data;
+            });
+        })
+        .then(function (data) {
+            var materials = Array.isArray(data) ? data : [];
+            // Show JAMB collection materials (novels, literature texts, etc.)
+            jambNovelsCache = materials.filter(function (m) {
+                if (!m) {return false;}
+                if (m.active === false) {return false;}
+                var collection = String(m.collection || '').toLowerCase();
+                return collection === 'jamb';
+            });
+            if (status) {status.textContent = '';}
+            renderJambNovels(jambNovelsCache);
+        })
+        .catch(function (error) {
+            if (status) {status.textContent = error.message || 'Could not load novels.';}
+            grid.innerHTML = '<p style="text-align:center; color:#666; grid-column:1/-1;">Could not load novels right now. Please try again later.</p>';
+        });
 }
 
 // ⚠️ TUTORIAL PAGE LOGIC
@@ -1217,6 +1464,190 @@ function showResultSuccess(data) {
     sendResultEmail(data);
 }
 
+function saveMaterialLocally(data) {
+    var entry = {
+        reference: String(data.reference || ''),
+        materialId: String(data.materialId || ''),
+        materialTitle: String(data.materialTitle || 'Material'),
+        assets: Array.isArray(data.assets) ? data.assets : [],
+        coverImage: data.coverImage || null,
+        date: data.date || new Date().toISOString()
+    };
+    var stored = [];
+    try {
+        var raw = localStorage.getItem('sa_my_materials');
+        stored = raw ? JSON.parse(raw) : [];
+        if (!Array.isArray(stored)) {stored = [];}
+    } catch (_err) {
+        stored = [];
+    }
+    if (!stored.some(function (item) { return item.reference === entry.reference; })) {
+        stored.push(entry);
+        try { localStorage.setItem('sa_my_materials', JSON.stringify(stored)); } catch (_err) { /* optional */ }
+    }
+    return entry;
+}
+
+function getOwnedMaterial(materialId) {
+    try {
+        var raw = localStorage.getItem('sa_my_materials');
+        var stored = raw ? JSON.parse(raw) : [];
+        if (!Array.isArray(stored)) {return null;}
+        return stored.find(function (item) { return String(item.materialId) === String(materialId); }) || null;
+    } catch (_err) {
+        return null;
+    }
+}
+
+function showMaterialPurchaseSuccess(data) {
+    var panel = document.getElementById('novel-purchase-success');
+    var title = document.getElementById('novel-purchase-title');
+    var downloads = document.getElementById('novel-purchase-downloads');
+    var refLine = document.getElementById('novel-purchase-reference');
+    if (!panel) {return;}
+    if (title) {title.textContent = data.materialTitle || 'Material';}
+    if (refLine) {refLine.textContent = 'Reference: ' + (data.reference || '');}
+    if (downloads) {
+        downloads.innerHTML = '';
+        var assets = Array.isArray(data.assets) ? data.assets : [];
+        if (assets.length === 0) {
+            var empty = document.createElement('p');
+            empty.style.cssText = 'color:#666; font-size:13px;';
+            empty.textContent = 'No downloadable files found. Please contact support.';
+            downloads.appendChild(empty);
+        } else {
+            assets.forEach(function (asset) {
+                if (!asset || !asset.ref) {return;}
+                var a = document.createElement('a');
+                a.href = asset.ref;
+                a.target = '_blank';
+                a.rel = 'noopener noreferrer';
+                a.className = 'btn-buy';
+                a.style.cssText = 'display:inline-block; text-decoration:none; width:auto; padding:10px 16px; font-size:14px;';
+                a.textContent = 'Download: ' + (asset.label || asset.filename || 'File');
+                downloads.appendChild(a);
+            });
+        }
+    }
+    panel.style.display = 'block';
+    panel.scrollIntoView({ block: 'center', behavior: 'smooth' });
+}
+
+function claimMaterialPayment(reference, attempt) {
+    var tries = Number(attempt) || 0;
+    reference = String(reference || '').trim().toUpperCase();
+    setResultText('novels-status', 'Verifying payment...');
+    return fetch(API_URL + '/materials/claim', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reference: reference, deviceId: getDeviceId() })
+    })
+        .then(function (response) {
+            return response.json().catch(function () { return {}; }).then(function (data) {
+                if (!response.ok) {var error = new Error(data.error || 'Could not verify payment.'); error.status = response.status; throw error;}
+                return data;
+            });
+        })
+        .then(function (data) {
+            saveMaterialLocally(data);
+            try { removePendingPayment(reference); } catch (_err) { /* optional */ }
+            clearReturnedPayment(reference);
+            setResultText('novels-status', '');
+            showMaterialPurchaseSuccess(data);
+            return data;
+        })
+        .catch(function (error) {
+            if (error.status === 402 && tries < 3) {
+                return new Promise(function (resolve) { setTimeout(resolve, 2500); })
+                    .then(function () { return claimMaterialPayment(reference, tries + 1); });
+            }
+            setResultText('novels-status', error.message || 'Could not verify payment.');
+            return null;
+        });
+}
+
+function buyMaterial(materialId) {
+    var emailInput = document.getElementById('novel-email');
+    var email = emailInput ? emailInput.value.trim() : '';
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+        if (emailInput) {emailInput.focus();}
+        alert('Enter a valid email address to continue.');
+        return Promise.resolve();
+    }
+    try { localStorage.setItem('sa_email', email); } catch (_err) { /* optional */ }
+
+    var deviceId = getDeviceId();
+    try {
+        setVerifiedLocalStorage('sa_device_id', deviceId);
+    } catch (error) {
+        alert(error.message || 'Enable browser storage before starting checkout.');
+        return Promise.resolve();
+    }
+
+    var startCheckout = function () {
+        return Promise.all([
+            getPaystackPublicKey(),
+            fetch(API_URL + '/materials/checkout', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ materialId: materialId, email: email, deviceId: deviceId })
+            }).then(function (response) {
+                return response.json().catch(function () { return {}; }).then(function (data) {
+                    if (!response.ok) {throw new Error(data.error || 'Checkout failed.');}
+                    return data;
+                });
+            })
+        ]).then(function (results) {
+            var publicKey = results[0];
+            var data = results[1];
+            try {
+                addPendingPayment({
+                    reference: data.reference,
+                    materialId: materialId,
+                    productType: 'material',
+                    date: new Date().toISOString()
+                });
+            } catch (_err) { /* optional */ }
+            return new Promise(function (resolve, reject) {
+                var popup = new PaystackPop();
+                var callbacks = {
+                    onSuccess: function (transaction) {
+                        var reference = (transaction && transaction.reference) || data.reference;
+                        resolve(claimMaterialPayment(reference, 0));
+                    },
+                    onCancel: function () { resolve(null); },
+                    onError: function (error) { reject(new Error((error && error.message) || 'Payment could not load.')); }
+                };
+                if (data.accessCode) {
+                    popup.resumeTransaction(data.accessCode, callbacks);
+                } else {
+                    popup.newTransaction({
+                        key: publicKey,
+                        email: email,
+                        amount: Math.round(Number(data.amount) * 100),
+                        currency: data.currency || 'NGN',
+                        reference: data.reference,
+                        onSuccess: callbacks.onSuccess,
+                        onCancel: callbacks.onCancel,
+                        onError: callbacks.onError
+                    });
+                }
+            });
+        });
+    };
+
+    if (!isPaystackReady()) {
+        return whenPaystackReady().then(function (ready) {
+            if (!ready) {alert('Payment library could not load.'); return null;}
+            return startCheckout();
+        });
+    }
+    return startCheckout().catch(function (error) {
+        alert(error.message || 'Could not start payment.');
+        return null;
+    });
+}
+
 function handleReturnedPayment() {
     var params = new URLSearchParams(window.location.search);
     var reference = params.get('reference') || params.get('trxref');
@@ -1229,6 +1660,11 @@ function handleReturnedPayment() {
     if (/^RES_[A-F0-9]{16}$/i.test(reference)) {
         showPage('results', { skipHistory: true });
         claimResultPayment(reference, 0);
+        return;
+    }
+    if (/^MAT_[A-F0-9]{16}$/i.test(reference)) {
+        showPage('novels', { skipHistory: true });
+        claimMaterialPayment(reference, 0);
         return;
     }
     if (!/^SA_[A-F0-9]{16,64}$/i.test(reference)) { alert('Invalid payment reference.'); return; }
@@ -1314,9 +1750,14 @@ function renderCurrentUrl(force) {
 function initSite() {
     displayDeviceId();
     try {
+        var savedEmail = localStorage.getItem('sa_email') || '';
         var savedResultEmail = document.getElementById('result-email');
         if (savedResultEmail && !savedResultEmail.value) {
-            savedResultEmail.value = localStorage.getItem('sa_email') || '';
+            savedResultEmail.value = savedEmail;
+        }
+        var savedNovelEmail = document.getElementById('novel-email');
+        if (savedNovelEmail && !savedNovelEmail.value) {
+            savedNovelEmail.value = savedEmail;
         }
     } catch (_err) {
         // The email can still be typed manually.

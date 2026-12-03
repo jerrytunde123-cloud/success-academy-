@@ -787,10 +787,10 @@ test('result checker PIN stock, checkout, claim and voucher work end to end', as
     let reference = '';
     let claimToken = '';
 
-    await t.test('the catalog is public and seeded with WAEC and NECO', async function () {
+    await t.test('the catalog is public and seeded with default products', async function () {
         const res = await call(resultCatalogApi, { url: '/api/result-pins/catalog' });
         assert.equal(res.statusCode, 200);
-        assert.equal(res.body.products.length, 2);
+        assert.equal(res.body.products.length, 4);
 
         const waec = res.body.products.find(function (product) { return product.id === 'waec'; });
         assert.equal(waec.price, 5250);

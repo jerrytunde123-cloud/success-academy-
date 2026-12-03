@@ -12,7 +12,8 @@
     { "source": "/result-pins", "destination": "/" },
     { "source": "/packages", "destination": "/" },
     { "source": "/my-pins", "destination": "/" },
-    { "source": "/view-content", "destination": "/" }
+    { "source": "/view-content", "destination": "/" },
+    { "source": "/jamb-novels", "destination": "/" }
   ],
   "headers": [
     {
