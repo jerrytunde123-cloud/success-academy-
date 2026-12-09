@@ -234,6 +234,215 @@ nav a[aria-current="page"] {
     border-radius: 5px;
 }
 
+.novel-study-page {
+    max-width: 1050px;
+    margin: 0 auto;
+    padding: 40px 5%;
+}
+
+.novel-study-hero,
+.novel-study-section {
+    background: white;
+    border-radius: 10px;
+    box-shadow: var(--shadow);
+    padding: 24px;
+    margin-bottom: 20px;
+}
+
+.novel-study-hero h1 {
+    color: var(--primary-blue);
+    margin: 6px 0;
+}
+
+.novel-study-kicker {
+    color: #777;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    margin: 0;
+}
+
+.novel-study-author {
+    color: #555;
+    font-weight: 600;
+    margin: 4px 0 12px;
+}
+
+.novel-study-download {
+    display: inline-block;
+    text-decoration: none;
+    width: auto;
+    margin: 4px 0 8px;
+}
+
+.novel-study-note {
+    color: #6b5b2a;
+    font-size: 13px;
+    line-height: 1.5;
+    margin: 10px 0 0;
+}
+
+.novel-study-status {
+    color: #666;
+    margin: 16px 0;
+    text-align: center;
+}
+
+.novel-study-section h2 {
+    color: var(--primary-blue);
+    margin-top: 0;
+}
+
+.novel-study-chapter {
+    border-top: 1px solid #e6e9ef;
+    padding: 14px 0;
+}
+
+.novel-study-chapter summary {
+    color: var(--primary-blue);
+    cursor: pointer;
+    font-weight: 700;
+}
+
+.novel-study-chapter p {
+    color: #444;
+    line-height: 1.65;
+    margin: 12px 0 0;
+}
+
+.novel-study-themes {
+    line-height: 1.7;
+    padding-left: 22px;
+}
+
+.novel-study-card {
+    cursor: default;
+    justify-content: flex-start;
+}
+
+.novel-study-cover {
+    width: 140px !important;
+    height: 190px !important;
+    object-fit: cover !important;
+    border-radius: 6px;
+}
+
+.novel-study-card h3 {
+    line-height: 1.35;
+    margin: 0 0 6px;
+}
+
+.novel-study-card-author,
+.novel-study-card-description {
+    color: #555;
+    font-size: 13px;
+    line-height: 1.5;
+    margin: 4px 0 10px;
+}
+
+.novel-study-card .btn-buy {
+    display: inline-block;
+    box-sizing: border-box;
+    font-size: 14px;
+    margin-top: 4px;
+    text-decoration: none;
+    width: auto;
+}
+
+.novel-study-download-link {
+    color: var(--primary-blue);
+    font-size: 13px;
+    margin-top: 12px;
+}
+
+.novel-quiz-label {
+    display: block;
+    font-weight: 600;
+    margin: 14px 0 6px;
+}
+
+.novel-quiz-select {
+    border: 1px solid #ccc;
+    border-radius: 5px;
+    box-sizing: border-box;
+    max-width: 100%;
+    padding: 10px;
+    width: 100%;
+}
+
+.novel-quiz-start {
+    margin-top: 12px;
+    max-width: 240px;
+}
+
+.novel-quiz {
+    border-top: 1px solid #e6e9ef;
+    margin-top: 22px;
+    padding-top: 18px;
+}
+
+.novel-quiz-counter,
+.novel-quiz-score {
+    color: #666;
+    font-size: 14px;
+    margin: 4px 0;
+}
+
+.novel-quiz-prompt {
+    color: var(--primary-blue);
+    font-size: 17px;
+    font-weight: 700;
+    line-height: 1.5;
+}
+
+.novel-quiz-options {
+    border: 0;
+    margin: 0;
+    padding: 0;
+}
+
+.novel-quiz-options:disabled {
+    opacity: 0.8;
+}
+
+.novel-quiz-option {
+    border: 1px solid #e1e5eb;
+    border-radius: 6px;
+    cursor: pointer;
+    display: block;
+    line-height: 1.5;
+    margin: 8px 0;
+    padding: 10px 12px;
+}
+
+.novel-quiz-option:has(input:checked) {
+    border-color: var(--primary-blue);
+    background: #f3f6fb;
+}
+
+.novel-quiz-feedback {
+    font-weight: 600;
+    min-height: 1.5em;
+}
+
+.novel-quiz-feedback.is-correct {
+    color: #16803c;
+}
+
+.novel-quiz-feedback.is-incorrect {
+    color: #b42318;
+}
+
+.novel-quiz-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+.novel-quiz-actions .btn-buy {
+    max-width: 200px;
+}
+
 /* =========================================
    VERIFY PIN PAGE
 ========================================= */

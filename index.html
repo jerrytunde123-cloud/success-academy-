@@ -133,7 +133,7 @@
     <main id="page-novels" style="display: none; padding: 40px 5%; max-width: 1100px; margin: 0 auto;">
         <button class="btn-back" onclick="showPage('home')"><i class="fas fa-arrow-left"></i> Back</button>
         <h2 class="section-title">JAMB Novels &amp; Literature Texts</h2>
-        <p style="text-align:center; color:#666; margin-top:-10px; margin-bottom:25px;">Recommended JAMB reading materials. Buy or download instantly.</p>
+        <p style="text-align:center; color:#666; margin-top:-10px; margin-bottom:25px;">Novel study guides, practice questions and recommended reading materials.</p>
 
         <div style="background:#f8f9fa; padding:18px; border-radius:8px; margin-bottom:20px; max-width:520px; margin-left:auto; margin-right:auto;">
             <label for="novel-email" style="display:block; font-weight:600; margin-bottom:6px;">Email address (for paid materials)</label>
@@ -148,6 +148,57 @@
             <p id="novel-purchase-title" style="font-weight:600; color:var(--primary-blue);"></p>
             <div id="novel-purchase-downloads" style="display:flex; flex-wrap:wrap; gap:10px; justify-content:center; margin:20px 0;"></div>
             <p id="novel-purchase-reference" style="font-size:12px; color:#888;"></p>
+        </div>
+    </main>
+
+    <main id="page-novel-study" class="novel-study-page" style="display:none;">
+        <button class="btn-back" onclick="showPage('novels')"><i class="fas fa-arrow-left"></i> Back to JAMB Novels</button>
+        <header class="novel-study-hero">
+            <p class="novel-study-kicker">JAMB NOVEL STUDY RESOURCE</p>
+            <h1>Wounds to Wings: A Journey of Reclamation and Rise</h1>
+            <p class="novel-study-author">By Samuel Adekoya</p>
+            <p>Review the chapter summaries and themes, then practise with 500 multiple-choice questions.</p>
+            <a class="btn-buy novel-study-download" href="/assets/wounds-to-wings-500-practice-questions.pdf" download>
+                <i class="fas fa-download"></i> Download 500 Practice Questions
+            </a>
+            <p class="novel-study-note">This study pack is based on the materials supplied for this site. The practice questions are not official JAMB questions; confirm the current prescribed reading list with JAMB.</p>
+        </header>
+
+        <div id="novel-study-status" class="novel-study-status" role="status" aria-live="polite">Loading study guide...</div>
+        <div id="novel-study-content" hidden>
+            <section class="novel-study-section">
+                <h2>Story overview</h2>
+                <p id="novel-study-overview"></p>
+            </section>
+
+            <section class="novel-study-section">
+                <h2>Chapter summaries</h2>
+                <div id="novel-study-chapters" class="novel-study-chapters"></div>
+            </section>
+
+            <section class="novel-study-section">
+                <h2>Major themes</h2>
+                <ul id="novel-study-themes" class="novel-study-themes"></ul>
+            </section>
+
+            <section class="novel-study-section">
+                <h2>Practise questions</h2>
+                <p>Choose a section to practise. Your score is kept for this session only.</p>
+                <label class="novel-quiz-label" for="novel-quiz-section">Question section</label>
+                <select id="novel-quiz-section" class="novel-quiz-select"></select>
+                <button id="novel-quiz-start" class="btn-buy novel-quiz-start" type="button">Start practice</button>
+                <div id="novel-quiz" class="novel-quiz" hidden>
+                    <p id="novel-quiz-counter" class="novel-quiz-counter"></p>
+                    <p id="novel-quiz-score" class="novel-quiz-score"></p>
+                    <p id="novel-quiz-prompt" class="novel-quiz-prompt"></p>
+                    <fieldset id="novel-quiz-options" class="novel-quiz-options"></fieldset>
+                    <p id="novel-quiz-feedback" class="novel-quiz-feedback" role="status" aria-live="polite"></p>
+                    <div class="novel-quiz-actions">
+                        <button id="novel-quiz-check" class="btn-buy" type="button">Check answer</button>
+                        <button id="novel-quiz-next" class="btn-buy" type="button" hidden>Next question</button>
+                    </div>
+                </div>
+            </section>
         </div>
     </main>
 
@@ -244,6 +295,6 @@
 
     <script async src="https://js.paystack.co/v2/inline.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/@emailjs/browser@5/dist/email.min.js"></script>
-    <script src="script.js?v=21"></script>
+    <script src="script.js?v=22"></script>
 </body>
 </html>

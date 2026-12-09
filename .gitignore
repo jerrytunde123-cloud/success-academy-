@@ -17,6 +17,7 @@ npm-debug.log*
 coverage/
 *.db
 *.db-journal
+/temp/
 
 # OS / editors
 .DS_Store

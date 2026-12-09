@@ -28,7 +28,8 @@ const PAGE_ROUTES = {
     packages: '/packages',
     history: '/my-pins',
     verify: '/view-content',
-    novels: '/jamb-novels'
+    novels: '/jamb-novels',
+    'novel-study': '/wounds-to-wings-study'
 };
 const ROUTE_PAGES = {
     '/': 'home',
@@ -38,7 +39,8 @@ const ROUTE_PAGES = {
     '/packages': 'packages',
     '/my-pins': 'history',
     '/view-content': 'verify',
-    '/jamb-novels': 'novels'
+    '/jamb-novels': 'novels',
+    '/wounds-to-wings-study': 'novel-study'
 };
 
 function currentPath() {
@@ -459,6 +461,7 @@ function showPage(pageId, options) {
     if (pageId === 'tutorials') {openTutorialsPage();} // Load tutorials
     if (pageId === 'results') {loadResultProducts(options.resultProduct);}
     if (pageId === 'novels') {loadJambNovels();}
+    if (pageId === 'novel-study') {loadNovelStudy();}
 
     var links = document.querySelectorAll('nav a[data-page]');
     for (var j = 0; j < links.length; j++) {
@@ -510,7 +513,7 @@ function renderExams() {
 
         var fallbackImg = 'https://placehold.co/60x60/001f5b/ffcc00?text=JN';
         var img = document.createElement('img');
-        img.src = 'https://pub-15b5cc5bc7f94a8f8347bce794a773e4.r2.dev/materials/mat_lekki_headmaster_novel/cover.jpg';
+        img.src = '/assets/wounds-to-wings-cover.svg';
         img.alt = 'JAMB Novels';
         img.onerror = function () { this.onerror = null; this.src = fallbackImg; };
 
@@ -520,7 +523,7 @@ function renderExams() {
 
         var note = document.createElement('p');
         note.style.cssText = 'font-size:12px; color:#666; margin:5px 0 0;';
-        note.textContent = 'Read & download recommended novels';
+        note.textContent = 'Novel study guides and practice questions';
 
         card.appendChild(img);
         card.appendChild(title);
@@ -593,9 +596,13 @@ function renderJambNovels(materials) {
     var grid = document.getElementById('novels-grid');
     if (!grid) {return;}
     grid.innerHTML = '';
+    grid.appendChild(createWoundsToWingsCard());
 
     if (!materials || materials.length === 0) {
-        grid.innerHTML = '<p style="text-align:center; color:#666; grid-column:1/-1;">No novels are available right now. Please check back later.</p>';
+        var empty = document.createElement('p');
+        empty.style.cssText = 'text-align:center; color:#666; grid-column:1/-1;';
+        empty.textContent = 'No additional novels are available right now.';
+        grid.appendChild(empty);
         return;
     }
 
@@ -696,6 +703,251 @@ function renderJambNovels(materials) {
     });
 }
 
+function createWoundsToWingsCard() {
+    var card = document.createElement('article');
+    card.className = 'exam-card novel-study-card';
+    card.style.cursor = 'default';
+
+    var cover = document.createElement('img');
+    cover.src = '/assets/wounds-to-wings-cover.svg';
+    cover.alt = 'Wounds to Wings study guide cover';
+    cover.className = 'novel-study-cover';
+
+    var title = document.createElement('h3');
+    title.textContent = 'Wounds to Wings: A Journey of Reclamation and Rise';
+
+    var author = document.createElement('p');
+    author.className = 'novel-study-card-author';
+    author.textContent = 'Samuel Adekoya';
+
+    var description = document.createElement('p');
+    description.className = 'novel-study-card-description';
+    description.textContent = 'Chapter summaries, major themes and 500 practice questions.';
+
+    var studyLink = document.createElement('a');
+    studyLink.href = PAGE_ROUTES['novel-study'];
+    studyLink.className = 'btn-buy';
+    studyLink.textContent = 'Study guide & quiz';
+    studyLink.onclick = function (event) {
+        event.preventDefault();
+        showPage('novel-study');
+    };
+
+    var downloadLink = document.createElement('a');
+    downloadLink.href = '/assets/wounds-to-wings-500-practice-questions.pdf';
+    downloadLink.download = 'Wounds-to-Wings-500-Practice-Questions.pdf';
+    downloadLink.className = 'novel-study-download-link';
+    downloadLink.textContent = 'Download question PDF';
+
+    card.appendChild(cover);
+    card.appendChild(title);
+    card.appendChild(author);
+    card.appendChild(description);
+    card.appendChild(studyLink);
+    card.appendChild(downloadLink);
+    return card;
+}
+
+var novelStudyData = null;
+var novelStudyLoadPromise = null;
+var novelQuizQuestions = [];
+var novelQuizIndex = 0;
+var novelQuizScore = 0;
+var novelQuizAnswered = false;
+
+function loadNovelStudy() {
+    if (novelStudyData) {
+        return Promise.resolve(novelStudyData);
+    }
+    if (novelStudyLoadPromise) {return novelStudyLoadPromise;}
+
+    var status = document.getElementById('novel-study-status');
+    if (status) {status.textContent = 'Loading study guide...';}
+    novelStudyLoadPromise = fetch('/assets/wounds-to-wings-study.json', { cache: 'force-cache' })
+        .then(function (response) {
+            if (!response.ok) {throw new Error('Could not load the study guide.');}
+            return response.json();
+        })
+        .then(function (data) {
+            if (!data || !Array.isArray(data.chapters) || !Array.isArray(data.themes) || !Array.isArray(data.questions)) {
+                throw new Error('The study guide data is incomplete.');
+            }
+            novelStudyData = data;
+            renderNovelStudy(data);
+            return data;
+        })
+        .catch(function (error) {
+            novelStudyLoadPromise = null;
+            if (status) {status.textContent = error.message || 'Could not load the study guide.';}
+            return null;
+        });
+    return novelStudyLoadPromise;
+}
+
+function renderNovelStudy(data) {
+    var status = document.getElementById('novel-study-status');
+    var content = document.getElementById('novel-study-content');
+    var overview = document.getElementById('novel-study-overview');
+    var chapters = document.getElementById('novel-study-chapters');
+    var themes = document.getElementById('novel-study-themes');
+    var sectionSelect = document.getElementById('novel-quiz-section');
+    if (!content || !overview || !chapters || !themes || !sectionSelect) {return;}
+
+    overview.textContent = data.overview;
+    chapters.innerHTML = '';
+    data.chapters.forEach(function (chapter, index) {
+        var details = document.createElement('details');
+        details.className = 'novel-study-chapter';
+        details.open = index === 0;
+        var heading = document.createElement('summary');
+        heading.textContent = 'Chapter ' + chapter.number + ': ' + chapter.title;
+        details.appendChild(heading);
+        chapter.summary.forEach(function (paragraph) {
+            var p = document.createElement('p');
+            p.textContent = paragraph;
+            details.appendChild(p);
+        });
+        chapters.appendChild(details);
+    });
+
+    themes.innerHTML = '';
+    data.themes.forEach(function (theme) {
+        var item = document.createElement('li');
+        var title = document.createElement('strong');
+        title.textContent = theme.title + ': ';
+        item.appendChild(title);
+        item.appendChild(document.createTextNode(theme.description));
+        themes.appendChild(item);
+    });
+
+    sectionSelect.innerHTML = '';
+    var allOption = document.createElement('option');
+    allOption.value = 'all';
+    allOption.textContent = 'All 500 questions';
+    sectionSelect.appendChild(allOption);
+    data.questionSections.forEach(function (section) {
+        var option = document.createElement('option');
+        option.value = section.id;
+        option.textContent = section.title + ' (' + (section.last - section.first + 1) + ')';
+        sectionSelect.appendChild(option);
+    });
+
+    var startButton = document.getElementById('novel-quiz-start');
+    var quiz = document.getElementById('novel-quiz');
+    if (startButton) {
+        startButton.onclick = startNovelQuiz;
+        startButton.disabled = false;
+    }
+    if (quiz) {quiz.hidden = true;}
+    content.hidden = false;
+    if (status) {status.textContent = '';}
+}
+
+function startNovelQuiz() {
+    if (!novelStudyData) {return;}
+    var sectionId = document.getElementById('novel-quiz-section').value;
+    novelQuizQuestions = novelStudyData.questions.filter(function (question) {
+        return sectionId === 'all' || question.sectionId === sectionId;
+    });
+    novelQuizIndex = 0;
+    novelQuizScore = 0;
+    novelQuizAnswered = false;
+    var quiz = document.getElementById('novel-quiz');
+    var startButton = document.getElementById('novel-quiz-start');
+    var checkButton = document.getElementById('novel-quiz-check');
+    var nextButton = document.getElementById('novel-quiz-next');
+    quiz.hidden = false;
+    startButton.textContent = 'Restart practice';
+    checkButton.hidden = false;
+    nextButton.onclick = advanceNovelQuiz;
+    checkButton.onclick = checkNovelQuizAnswer;
+    renderNovelQuizQuestion();
+}
+
+function renderNovelQuizQuestion() {
+    var question = novelQuizQuestions[novelQuizIndex];
+    var fieldset = document.getElementById('novel-quiz-options');
+    var counter = document.getElementById('novel-quiz-counter');
+    var score = document.getElementById('novel-quiz-score');
+    var prompt = document.getElementById('novel-quiz-prompt');
+    var feedback = document.getElementById('novel-quiz-feedback');
+    var checkButton = document.getElementById('novel-quiz-check');
+    var nextButton = document.getElementById('novel-quiz-next');
+
+    if (!question) {
+        counter.textContent = 'Practice complete';
+        score.textContent = 'Your score: ' + novelQuizScore + ' out of ' + novelQuizQuestions.length + '.';
+        prompt.textContent = '';
+        fieldset.innerHTML = '';
+        fieldset.hidden = true;
+        feedback.textContent = '';
+        checkButton.hidden = true;
+        nextButton.hidden = true;
+        return;
+    }
+
+    counter.textContent = 'Question ' + (novelQuizIndex + 1) + ' of ' + novelQuizQuestions.length;
+    score.textContent = 'Score: ' + novelQuizScore;
+    prompt.textContent = question.number + '. ' + question.prompt;
+    feedback.textContent = '';
+    feedback.className = 'novel-quiz-feedback';
+    fieldset.disabled = false;
+    fieldset.hidden = false;
+    fieldset.innerHTML = '';
+    var legend = document.createElement('legend');
+    legend.textContent = 'Choose one answer';
+    fieldset.appendChild(legend);
+    question.options.forEach(function (option) {
+        var label = document.createElement('label');
+        label.className = 'novel-quiz-option';
+        var input = document.createElement('input');
+        input.type = 'radio';
+        input.name = 'novel-practice-answer';
+        input.value = option.letter;
+        label.appendChild(input);
+        label.appendChild(document.createTextNode(' ' + option.letter + '. ' + option.text));
+        fieldset.appendChild(label);
+    });
+    novelQuizAnswered = false;
+    checkButton.disabled = false;
+    checkButton.hidden = false;
+    nextButton.hidden = true;
+    nextButton.textContent = novelQuizIndex === novelQuizQuestions.length - 1 ? 'Finish practice' : 'Next question';
+}
+
+function checkNovelQuizAnswer() {
+    if (novelQuizAnswered) {return;}
+    var selected = document.querySelector('input[name="novel-practice-answer"]:checked');
+    var feedback = document.getElementById('novel-quiz-feedback');
+    if (!selected) {
+        feedback.className = 'novel-quiz-feedback';
+        feedback.textContent = 'Choose an answer before checking.';
+        return;
+    }
+
+    var question = novelQuizQuestions[novelQuizIndex];
+    var correctOption = question.options.find(function (option) { return option.letter === question.answer; });
+    if (selected.value === question.answer) {
+        novelQuizScore += 1;
+        feedback.textContent = 'Correct.';
+        feedback.className = 'novel-quiz-feedback is-correct';
+    } else {
+        feedback.textContent = 'Not quite. The answer is ' + question.answer + '. ' + (correctOption ? correctOption.text : '');
+        feedback.className = 'novel-quiz-feedback is-incorrect';
+    }
+    novelQuizAnswered = true;
+    document.getElementById('novel-quiz-options').disabled = true;
+    document.getElementById('novel-quiz-check').disabled = true;
+    document.getElementById('novel-quiz-score').textContent = 'Score: ' + novelQuizScore;
+    document.getElementById('novel-quiz-next').hidden = false;
+}
+
+function advanceNovelQuiz() {
+    if (!novelQuizAnswered) {return;}
+    novelQuizIndex += 1;
+    renderNovelQuizQuestion();
+}
+
 function loadJambNovels() {
     var grid = document.getElementById('novels-grid');
     var status = document.getElementById('novels-status');
@@ -708,6 +960,7 @@ function loadJambNovels() {
     }
 
     grid.innerHTML = '';
+    grid.appendChild(createWoundsToWingsCard());
     if (status) {status.textContent = 'Loading novels...';}
 
     fetch(API_URL + '/materials', { cache: 'no-store' })
@@ -733,8 +986,8 @@ function loadJambNovels() {
             renderJambNovels(jambNovelsCache);
         })
         .catch(function (error) {
-            if (status) {status.textContent = error.message || 'Could not load novels.';}
-            grid.innerHTML = '<p style="text-align:center; color:#666; grid-column:1/-1;">Could not load novels right now. Please try again later.</p>';
+            if (status) {status.textContent = error.message || 'Could not load additional novels.';}
+            renderJambNovels([]);
         });
 }
 

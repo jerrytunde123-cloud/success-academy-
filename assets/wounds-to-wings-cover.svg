@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="560" height="760" viewBox="0 0 560 760" role="img" aria-labelledby="title description">
+  <title id="title">Wounds to Wings study guide</title>
+  <desc id="description">A navy and gold study guide cover with an abstract rising-wing motif.</desc>
+  <defs>
+    <linearGradient id="background" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#061844"/>
+      <stop offset="1" stop-color="#123f78"/>
+    </linearGradient>
+    <linearGradient id="wing" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#ffce4b" stop-opacity=".25"/>
+      <stop offset="1" stop-color="#ffce4b"/>
+    </linearGradient>
+  </defs>
+  <rect width="560" height="760" fill="url(#background)"/>
+  <path d="M92 404c98-35 157-104 215-215-18 101-64 178-136 241 88-34 153-94 229-186-30 101-93 179-203 241 103-20 177-65 261-141-46 93-116 153-221 185-60 18-108 4-145-33z" fill="url(#wing)"/>
+  <path d="M92 476c106 38 225 29 360-31" fill="none" stroke="#fff" stroke-opacity=".38" stroke-width="2"/>
+  <text x="54" y="112" fill="#ffce4b" font-family="Arial,sans-serif" font-size="17" font-weight="700" letter-spacing="4">JAMB NOVEL STUDY</text>
+  <text x="54" y="185" fill="#fff" font-family="Georgia,serif" font-size="44" font-weight="700">WOUNDS</text>
+  <text x="54" y="238" fill="#fff" font-family="Georgia,serif" font-size="44" font-weight="700">TO WINGS</text>
+  <text x="56" y="280" fill="#dbe7f8" font-family="Arial,sans-serif" font-size="16">A Journey of Reclamation and Rise</text>
+  <text x="56" y="686" fill="#fff" font-family="Arial,sans-serif" font-size="20" font-weight="700">Samuel Adekoya</text>
+</svg>
