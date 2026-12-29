@@ -5,6 +5,7 @@ const routes = {
     enquiries: require('../../lib/handlers/admin/enquiries'),
     exams: require('../../lib/handlers/admin/exams'),
     login: require('../../lib/handlers/admin/login'),
+    materials: require('../../lib/handlers/admin/materials'),
     logout: require('../../lib/handlers/admin/logout'),
     news: require('../../lib/handlers/admin/news'),
     orders: require('../../lib/handlers/admin/orders'),

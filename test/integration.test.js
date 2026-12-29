@@ -19,6 +19,41 @@ process.env.R2_PUBLIC_URL = 'https://cdn.example.com';
 process.env.EMAILJS_PUBLIC_KEY = 'test-emailjs-public-key';
 process.env.EMAILJS_SERVICE_ID = 'service_test';
 process.env.EMAILJS_TEMPLATE_ID = 'template_test';
+process.env.UTMELAB_MATERIALS_URL = 'https://utmelab.test/api/materials';
+
+const SOURCE_MATERIALS = [
+    {
+        id: 'mat_test_novel',
+        title: 'Test JAMB Novel',
+        collection: 'jamb',
+        category: 'Literature',
+        subject: 'Literature-in-English',
+        preview: 'A novel for JAMB candidates.',
+        cover_image: 'https://cdn.example.com/novel-cover.jpg',
+        price_amount: 250000,
+        currency: 'NGN',
+        active: true,
+        status: 'published',
+        assets: [{
+            id: 'asset-1',
+            label: 'Novel PDF',
+            ref: 'https://cdn.example.com/novel.pdf',
+            filename: 'novel.pdf',
+            mime_type: 'application/pdf',
+            size_bytes: 1024,
+            is_primary: true
+        }]
+    },
+    {
+        id: 'mat_other',
+        title: 'Science Text',
+        collection: 'waec',
+        price_amount: 0,
+        currency: 'NGN',
+        active: true,
+        status: 'published'
+    }
+];
 
 const db = require('../lib/db');
 const { ensureSchema, __resetSchemaForTests } = require('../lib/schema');
@@ -69,6 +104,8 @@ const resultClaimApi = require('../lib/handlers/result-pins/claim');
 const resultVoucherApi = require('../lib/handlers/result-pins/voucher');
 const resultEmailjsApi = require('../lib/handlers/result-pins/emailjs');
 const resultEmailedApi = require('../lib/handlers/result-pins/emailed');
+const materialsApi = require('../api/materials/[[...route]]');
+const adminMaterialsApi = require('../lib/handlers/admin/materials');
 
 let verifyAmount = 100000;
 let verifyCurrency = 'NGN';
@@ -77,6 +114,16 @@ let verifyStatus = 'success';
 const originalFetch = global.fetch;
 global.fetch = async function (url, options) {
     const value = String(url);
+
+    if (value === 'https://utmelab.test/api/materials') {
+        return jsonResponse(SOURCE_MATERIALS);
+    }
+
+    if (value.indexOf('https://utmelab.test/api/materials/') === 0) {
+        const materialId = decodeURIComponent(value.slice('https://utmelab.test/api/materials/'.length));
+        const material = SOURCE_MATERIALS.find(function (item) { return item.id === materialId; });
+        return material ? jsonResponse(material) : jsonResponse({ error: 'Not found' }, 404);
+    }
 
     if (value.indexOf('/transaction/initialize') !== -1) {
         const body = options && options.body ? JSON.parse(options.body) : {};
@@ -943,7 +990,8 @@ test('result checker PIN stock, checkout, claim and voucher work end to end', as
         assert.notEqual(order.emailedAt, null);
     });
 
-    await t.test('admin can edit prices but cannot delete a sold PIN', async function () {
+    await t.test('admin can edit prices and PIN images but cannot delete a sold PIN', async function () {
+        const imageUrl = 'https://cdn.example.com/uploads/2026-12-29/waec-pin-guide.png';
         const save = await call(adminResultPinsApi, postOptions({
             action: 'saveProducts',
             products: [{
@@ -952,11 +1000,54 @@ test('result checker PIN stock, checkout, claim and voucher work end to end', as
                 cost: 2400,
                 portalUrl: 'https://www.waecdirect.org/',
                 instructions: 'Use your PIN on waecdirect.org.',
+                imageUrl: imageUrl,
                 active: true
             }]
         }, { cookie: adminCookie }));
         assert.equal(save.statusCode, 200);
         assert.equal(save.body.products[0].cost, 2400);
+        assert.equal(save.body.products[0].imageUrl, imageUrl);
+
+        const catalog = await call(resultCatalogApi, { url: '/api/result-pins/catalog' });
+        const waec = catalog.body.products.find(function (product) { return product.id === 'waec'; });
+        assert.equal(waec.imageUrl, imageUrl);
+
+        const claimed = await call(resultClaimApi, postOptions({
+            reference: reference,
+            deviceId: deviceId
+        }, { 'x-forwarded-for': '10.9.0.8' }));
+        assert.equal(claimed.statusCode, 200);
+        assert.equal(claimed.body.imageUrl, imageUrl);
+
+        const badImage = await call(adminResultPinsApi, postOptions({
+            action: 'saveProducts',
+            products: [{
+                id: 'waec',
+                price: 5250,
+                cost: 2400,
+                portalUrl: 'https://www.waecdirect.org/',
+                instructions: 'Use your PIN on waecdirect.org.',
+                imageUrl: 'javascript:alert(1)',
+                active: true
+            }]
+        }, { cookie: adminCookie }));
+        assert.equal(badImage.statusCode, 400);
+
+        const cleared = await call(adminResultPinsApi, postOptions({
+            action: 'saveProducts',
+            products: [{
+                id: 'waec',
+                price: 5250,
+                cost: 2400,
+                portalUrl: 'https://www.waecdirect.org/',
+                instructions: 'Use your PIN on waecdirect.org.',
+                imageUrl: '',
+                active: true
+            }]
+        }, { cookie: adminCookie }));
+        assert.equal(cleared.statusCode, 200);
+        assert.equal(cleared.body.products[0].imageUrl, '');
+        assert.equal(deletedR2Keys.includes('uploads/2026-12-29/waec-pin-guide.png'), true);
 
         const sold = await db.queryOne('SELECT id FROM result_pins WHERE orderRef = ?', [reference]);
         const del = await call(adminResultPinsApi, postOptions({
@@ -964,5 +1055,109 @@ test('result checker PIN stock, checkout, claim and voucher work end to end', as
             id: Number(sold.id)
         }, { cookie: adminCookie }));
         assert.equal(del.statusCode, 409);
+    });
+});
+
+test('admin can override JAMB novel prices and checkout uses them', async function (t) {
+    await ensureSchema();
+
+    const login = await call(adminLoginApi, postOptions(
+        { password: 'test-admin-password' },
+        { 'x-forwarded-for': '10.11.0.1' }
+    ));
+    assert.equal(login.statusCode, 200);
+    const adminCookie = extractCookie(login);
+
+    await t.test('the novel price endpoint requires an admin session', async function () {
+        const res = await call(adminMaterialsApi, { url: '/api/admin/materials' });
+        assert.equal(res.statusCode, 401);
+    });
+
+    await t.test('admin lists JAMB novels with their source prices', async function () {
+        const res = await call(adminMaterialsApi, {
+            url: '/api/admin/materials',
+            headers: { cookie: adminCookie }
+        });
+        assert.equal(res.statusCode, 200);
+        assert.equal(res.body.sourceAvailable, true);
+        const novel = res.body.materials.find(function (item) { return item.id === 'mat_test_novel'; });
+        assert.ok(novel);
+        assert.equal(novel.sourcePrice, 2500);
+        assert.equal(novel.price, 2500);
+        assert.equal(novel.hasOverride, false);
+        assert.equal(res.body.materials.some(function (item) { return item.id === 'mat_other'; }), false);
+    });
+
+    await t.test('saving a custom price updates the public materials list', async function () {
+        const save = await call(adminMaterialsApi, postOptions({
+            prices: [{ id: 'mat_test_novel', title: 'Test JAMB Novel', price: 4125 }]
+        }, { cookie: adminCookie }));
+        assert.equal(save.statusCode, 200);
+        assert.equal(save.body.prices.length, 1);
+        assert.equal(save.body.prices[0].priceKobo, 412500);
+
+        const list = await call(materialsApi, { url: '/api/materials' });
+        assert.equal(list.statusCode, 200);
+        const novel = list.body.find(function (item) { return item.id === 'mat_test_novel'; });
+        const other = list.body.find(function (item) { return item.id === 'mat_other'; });
+        assert.equal(novel.price_amount, 412500);
+        assert.equal(other.price_amount, 0);
+
+        const adminList = await call(adminMaterialsApi, {
+            url: '/api/admin/materials',
+            headers: { cookie: adminCookie }
+        });
+        const updated = adminList.body.materials.find(function (item) { return item.id === 'mat_test_novel'; });
+        assert.equal(updated.hasOverride, true);
+        assert.equal(updated.price, 4125);
+        assert.equal(updated.sourcePrice, 2500);
+    });
+
+    await t.test('material checkout charges the admin price and claims the asset', async function () {
+        const deviceId = 'DEV-MATNOVEL1';
+        verifyAmount = 412500;
+        try {
+            const checkout = await call(materialsApi, Object.assign(postOptions({
+                materialId: 'mat_test_novel',
+                email: 'reader@example.com',
+                deviceId: deviceId
+            }, { 'x-forwarded-for': '10.11.0.2' }), { url: '/api/materials/checkout' }));
+            assert.equal(checkout.statusCode, 200);
+            assert.match(checkout.body.reference, /^MAT_[A-F0-9]{16}$/);
+            assert.equal(checkout.body.amount, 4125);
+
+            const order = await db.queryOne('SELECT * FROM material_orders WHERE reference = ?', [checkout.body.reference]);
+            assert.equal(Number(order.amountKobo), 412500);
+
+            const claim = await call(materialsApi, Object.assign(postOptions({
+                reference: checkout.body.reference,
+                deviceId: deviceId
+            }, { 'x-forwarded-for': '10.11.0.3' }), { url: '/api/materials/claim' }));
+            assert.equal(claim.statusCode, 200);
+            assert.equal(claim.body.assets.length, 1);
+            assert.equal(claim.body.materialTitle, 'Test JAMB Novel');
+        } finally {
+            verifyAmount = 100000;
+        }
+    });
+
+    await t.test('resetting a price falls back to the source price', async function () {
+        const reset = await call(adminMaterialsApi, postOptions({
+            action: 'resetPrice',
+            id: 'mat_test_novel'
+        }, { cookie: adminCookie }));
+        assert.equal(reset.statusCode, 200);
+        assert.equal(reset.body.prices.length, 0);
+
+        const list = await call(materialsApi, { url: '/api/materials' });
+        const novel = list.body.find(function (item) { return item.id === 'mat_test_novel'; });
+        assert.equal(novel.price_amount, 250000);
+    });
+
+    await t.test('invalid novel prices are rejected', async function () {
+        const res = await call(adminMaterialsApi, postOptions({
+            prices: [{ id: 'mat_test_novel', price: -50 }]
+        }, { cookie: adminCookie }));
+        assert.equal(res.statusCode, 400);
     });
 });

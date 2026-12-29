@@ -2,6 +2,7 @@ const { handle, json, method, readJson, getClientIp, getBaseUrl, HttpError } = r
 const { ensureSchema } = require('../../lib/schema');
 const { normalizeDeviceId, normalizeEmail } = require('../../lib/domain');
 const { fetchMaterials, fetchMaterialById } = require('../../lib/utmelab-materials');
+const { applyMaterialPriceOverrides, applyPriceOverride, getMaterialPrice } = require('../../lib/material-prices');
 const { normalizeMaterialReference, getMaterialOrder, createPendingMaterialOrder, markMaterialOrderFailed, markMaterialOrderPaid } = require('../../lib/material-orders');
 const { isPaystackConfigured, initializeTransaction, verifyTransaction } = require('../../lib/paystack');
 const { enforceRateLimit } = require('../../lib/rate-limit');
@@ -54,8 +55,9 @@ async function responseForOrder(order) {
 
 async function handleList(req, res) {
     if (!method(req, res, ['GET'])) {return;}
+    await ensureSchema();
     const materials = await fetchMaterials();
-    json(res, 200, materials);
+    json(res, 200, await applyMaterialPriceOverrides(materials));
 }
 
 async function handleCheckout(req, res) {
@@ -70,11 +72,15 @@ async function handleCheckout(req, res) {
     const deviceId = normalizeDeviceId(payload.deviceId);
     const email = normalizeEmail(payload.email);
 
-    const material = await fetchMaterialById(materialId);
-    if (!material) {throw new HttpError(404, 'Material not found.');}
-    if (material.active === false || String(material.status || '').toLowerCase() !== 'published') {
+    const sourceMaterial = await fetchMaterialById(materialId);
+    if (!sourceMaterial) {throw new HttpError(404, 'Material not found.');}
+    if (sourceMaterial.active === false || String(sourceMaterial.status || '').toLowerCase() !== 'published') {
         throw new HttpError(404, 'This material is not available.');
     }
+
+    // The admin dashboard can override the source price in naira.
+    const override = await getMaterialPrice(String(sourceMaterial.id || materialId));
+    const material = applyPriceOverride(sourceMaterial, override);
 
     const amountKobo = Number(material.price_amount || 0);
     if (!Number.isFinite(amountKobo) || amountKobo <= 0) {throw new HttpError(400, 'This material is free and does not require payment.');}

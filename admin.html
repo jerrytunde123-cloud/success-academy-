@@ -70,6 +70,72 @@
             .header h1 { font-size: 19px; }
             .tab { font-size: 13px; }
         }
+
+        /* Auto-linked text and status messages */
+        .auto-link { color: #0088cc; text-decoration: underline; word-break: break-word; }
+        .status-msg { font-size: 13px; color: #666; margin: 8px 0 0; }
+        .status-msg.is-success { color: green; }
+        .status-msg.is-error { color: #b42318; }
+        .status-msg.is-warning { color: #9a6700; }
+        .save-btn.small { padding: 8px 12px; font-size: 13px; }
+        .save-btn.ghost { background: #ddd; color: #333; }
+        .save-btn.ghost:hover { background: #ccc; }
+
+        /* Result PIN product image upload */
+        .result-image-box { margin-top: 12px; padding-top: 12px; border-top: 1px solid #eee; }
+        .result-image-box h5 { margin: 0 0 8px 0; color: #001f5b; font-size: 14px; }
+        .result-image-preview {
+            width: 120px; height: 120px; margin-bottom: 10px;
+            display: flex; align-items: center; justify-content: center;
+            overflow: hidden; border: 1px solid #ddd; border-radius: 6px;
+            background: #f8f9fa; color: #777; font-size: 12px; text-align: center;
+        }
+        .result-image-preview img { width: 100%; height: 100%; object-fit: contain; background: #fff; }
+        .result-image-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+        .result-image-controls input[type="file"] {
+            flex: 1 1 180px; min-width: 0; width: auto; margin: 0; padding: 8px;
+            border: 1px solid #ccc; border-radius: 5px; background: #fff; font-size: 12px;
+        }
+        .result-image-controls .save-btn { width: auto; margin: 0; }
+        .result-image-hint { font-size: 11px; color: #666; margin: 5px 0; }
+        .result-image-status { margin-top: 5px; }
+
+        /* JAMB novel price overrides */
+        .material-row { border: 1px solid #ddd; border-radius: 8px; padding: 15px; margin-bottom: 15px; background: #fff; }
+        .material-head { display: flex; gap: 12px; align-items: center; margin-bottom: 10px; }
+        .material-cover, .material-cover-fallback {
+            width: 56px; height: 72px; flex: 0 0 auto;
+            border: 1px solid #ddd; border-radius: 5px;
+        }
+        .material-cover { object-fit: cover; }
+        .material-cover-fallback {
+            display: flex; align-items: center; justify-content: center;
+            background: #001f5b; color: #ffcc00; font-weight: bold; font-size: 18px;
+        }
+        .material-info { flex: 1; min-width: 0; }
+        .material-title { font-weight: bold; color: #001f5b; font-size: 15px; line-height: 1.3; overflow-wrap: anywhere; }
+        .material-meta { font-size: 12px; color: #666; margin-top: 3px; overflow-wrap: anywhere; }
+        .material-badges { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+        .badge { display: inline-block; padding: 3px 8px; border-radius: 10px; font-size: 11px; font-weight: bold; }
+        .badge-custom { background: #fff3cd; color: #7a5b00; }
+        .badge-source { background: #e8eef7; color: #001f5b; }
+        .badge-warn { background: #fde8e8; color: #b42318; }
+        .material-controls { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 10px; }
+        .material-price-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; font-weight: bold; }
+        .material-price-field input { width: 140px; margin: 0; }
+        .material-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+        .material-actions .save-btn { width: auto; margin: 0; }
+        .materials-empty { text-align: center; color: #666; padding: 20px; }
+
+        @media (max-width: 700px) {
+            .result-image-controls { display: grid; grid-template-columns: 1fr; }
+            .result-image-controls input[type="file"],
+            .result-image-controls .save-btn { width: 100%; }
+            .material-price-field { flex: 1 1 100%; }
+            .material-price-field input { width: 100%; }
+            .material-actions { width: 100%; }
+            .material-actions .save-btn { flex: 1; }
+        }
     </style>
 </head>
 <body>
@@ -97,6 +163,7 @@
         <div class="tabs">
             <button class="tab active" onclick="withButtonLoading(this, 'Loading...', () => switchTab('exams', event))">Manage Exams</button>
             <button class="tab" onclick="withButtonLoading(this, 'Loading...', () => switchTab('tutorials', event))">Tutorials</button>
+            <button class="tab" onclick="withButtonLoading(this, 'Loading...', () => switchTab('materials', event))">JAMB Novels</button>
             <button class="tab" onclick="withButtonLoading(this, 'Loading...', () => switchTab('results', event))">Result PINs</button>
             <button class="tab" onclick="withButtonLoading(this, 'Loading...', () => switchTab('pins', event))">PIN History</button>
             <button class="tab" onclick="withButtonLoading(this, 'Loading...', () => switchTab('orders', event))">Orders</button>
@@ -163,14 +230,22 @@
             </div>
         </div>
 
+        <div id="tab-materials" class="section">
+            <h3>JAMB Novel Prices</h3>
+            <p style="font-size:13px; color:#666;">Set the selling price for JAMB novels from the materials catalogue. Each novel can use its source price or a custom price.</p>
+            <p id="materials-status" class="status-msg" role="status" aria-live="polite"></p>
+            <div id="materials-list"></div>
+        </div>
+
         <div id="tab-results" class="section">
             <h3>Result PINs</h3>
 
             <div style="background:#f8f9fa; padding:15px; border-radius:8px; margin-bottom:20px;">
-                <h4 style="margin-top:0;">Prices</h4>
+                <h4 style="margin-top:0;">Prices &amp; PIN Images</h4>
+                <p style="font-size:12px; color:#666; margin:0 0 12px;">Upload an optional PIN image buyers will see together with their PIN after purchase and in their receipt email.</p>
                 <div id="result-products-form"></div>
                 <button class="save-btn" onclick="withButtonLoading(this, 'Saving...', saveResultProducts)">Save Prices</button>
-                <p id="result-settings-status" role="status" style="color:#b42318;"></p>
+                <p id="result-settings-status" class="status-msg" role="status" aria-live="polite"></p>
             </div>
 
             <div style="background:#f8f9fa; padding:15px; border-radius:8px; margin-bottom:20px;">

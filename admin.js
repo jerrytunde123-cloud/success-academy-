@@ -15,6 +15,7 @@ var editingNewsImages = [];
 var currentDeleteResolve = null;
 var currentDeleteRequiresPhrase = false;
 var resultData = null;
+var materialData = null;
 
 function $(id) { return document.getElementById(id); }
 
@@ -97,6 +98,67 @@ function escapeHtml(value) {
         .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
+// Turn URLs, www addresses, bare domains and email addresses inside plain
+// text into safe, clickable links. The input is escaped first, so any HTML
+// in the source text is always shown literally.
+function linkify(value) {
+    var source = String(value === undefined || value === null ? '' : value);
+    var pattern = /((?:https?:\/\/|www\.)[^\s<>"']+|(?:[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)|(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.)+(?:com|ng|org|net|edu|gov|mil|int|io|co|me|ly|gg|ai|app|dev|info|biz|xyz|site|online|store|shop|pro|tv|club|africa|tech|link|live|news|blog|cloud|page|website|space|world|today|life|academy|school|name|mobi|travel|email)(?::\d+)?(?:\/[^\s<>"']*)?)/gi;
+    var output = '';
+    var lastIndex = 0;
+    var match;
+
+    function trimUrl(raw) {
+        var trimmed = raw;
+        while (trimmed.length > 0) {
+            var lastChar = trimmed.charAt(trimmed.length - 1);
+            if (/[.,;:!?\]}]/.test(lastChar)) {
+                trimmed = trimmed.slice(0, -1);
+                continue;
+            }
+            if (lastChar === ')') {
+                var opens = (trimmed.match(/\(/g) || []).length;
+                var closes = (trimmed.match(/\)/g) || []).length;
+                if (closes > opens) {
+                    trimmed = trimmed.slice(0, -1);
+                    continue;
+                }
+            }
+            break;
+        }
+        return trimmed;
+    }
+
+    while ((match = pattern.exec(source)) !== null) {
+        var raw = match[0];
+        var start = match.index;
+        var trimmed = trimUrl(raw);
+        if (!trimmed) {
+            continue;
+        }
+        var previousChar = start > 0 ? source.charAt(start - 1) : '';
+        var isEmail = trimmed.indexOf('@') !== -1 && !/^(?:https?:\/\/|www\.)/i.test(trimmed);
+        if (!isEmail && previousChar === '@') {
+            continue;
+        }
+
+        output += escapeHtml(source.slice(lastIndex, start));
+        var href = trimmed;
+        if (isEmail) {
+            href = 'mailto:' + trimmed;
+        } else if (!/^https?:\/\//i.test(href)) {
+            href = 'https://' + href;
+        }
+        output += '<a class="auto-link" href="' + escapeHtml(href) + '" target="_blank" rel="noopener noreferrer">' + escapeHtml(trimmed) + '</a>';
+        lastIndex = start + trimmed.length;
+        if (lastIndex < pattern.lastIndex) {
+            pattern.lastIndex = lastIndex;
+        }
+    }
+
+    return output + escapeHtml(source.slice(lastIndex));
+}
+
 async function api(path, options) {
     var opts = options || {};
     var config = { method: opts.method || 'GET', cache: 'no-store', credentials: 'same-origin', headers: {} };
@@ -153,10 +215,249 @@ function showCleanupWarning(result) {
     }
 }
 
+// ── JAMB novel prices ──────────────────────────────────────────────────────
+
+function formatNaira(value) {
+    var amount = Number(value);
+    if (!Number.isFinite(amount)) {return '';}
+    return '₦' + amount.toLocaleString('en-NG', { maximumFractionDigits: 2 });
+}
+
+function setMaterialsStatus(message, tone) {
+    var status = $('materials-status');
+    if (!status) {return;}
+    status.textContent = message || '';
+    status.className = 'status-msg' + (tone ? ' is-' + tone : '');
+}
+
+function materialFallbackCover(title) {
+    var fallback = document.createElement('div');
+    fallback.className = 'material-cover-fallback';
+    fallback.textContent = String(title || 'J').trim().slice(0, 2).toUpperCase() || 'J';
+    return fallback;
+}
+
+function renderMaterials(data) {
+    materialData = data || { materials: [] };
+    var list = $('materials-list');
+    if (!list) {return;}
+    list.innerHTML = '';
+    setMaterialsStatus('');
+
+    if (materialData.sourceAvailable === false) {
+        setMaterialsStatus(
+            'The live materials catalogue could not be reached' +
+            (materialData.sourceError ? ' (' + materialData.sourceError + ')' : '') +
+            '. Saved price overrides are still shown below.',
+            'warning'
+        );
+    }
+
+    var materials = Array.isArray(materialData.materials) ? materialData.materials : [];
+    if (materials.length === 0) {
+        var empty = document.createElement('div');
+        empty.className = 'materials-empty';
+        empty.textContent = 'No JAMB novels found yet. Add or publish novels in the materials catalogue, then refresh.';
+        list.appendChild(empty);
+        return;
+    }
+
+    materials.forEach(function (material) {
+        var row = document.createElement('article');
+        row.className = 'material-row';
+
+        var head = document.createElement('div');
+        head.className = 'material-head';
+
+        var title = material.title || 'Untitled material';
+        if (material.coverImage) {
+            var cover = document.createElement('img');
+            cover.className = 'material-cover';
+            cover.src = material.coverImage;
+            cover.alt = title + ' cover';
+            cover.loading = 'lazy';
+            cover.onerror = function () {
+                this.onerror = null;
+                if (this.parentNode) {this.parentNode.replaceChild(materialFallbackCover(title), this);}
+            };
+            head.appendChild(cover);
+        } else {
+            head.appendChild(materialFallbackCover(title));
+        }
+
+        var info = document.createElement('div');
+        info.className = 'material-info';
+
+        var titleEl = document.createElement('div');
+        titleEl.className = 'material-title';
+        titleEl.textContent = title;
+        info.appendChild(titleEl);
+
+        var metaParts = [];
+        if (material.category) {metaParts.push(material.category);}
+        if (material.subject) {metaParts.push(material.subject);}
+        if (material.sourcePrice !== null && material.sourcePrice !== undefined) {
+            metaParts.push('Source ' + formatNaira(material.sourcePrice));
+        }
+        var meta = document.createElement('div');
+        meta.className = 'material-meta';
+        meta.textContent = metaParts.join(' • ') || 'JAMB collection';
+        info.appendChild(meta);
+
+        var badges = document.createElement('div');
+        badges.className = 'material-badges';
+        var badge = document.createElement('span');
+        badge.className = 'badge ' + (material.hasOverride ? 'badge-custom' : 'badge-source');
+        badge.textContent = material.hasOverride ? 'Custom price' : 'Source price';
+        badges.appendChild(badge);
+        if (material.active === false) {
+            var inactive = document.createElement('span');
+            inactive.className = 'badge badge-warn';
+            inactive.textContent = 'Inactive';
+            badges.appendChild(inactive);
+        }
+        info.appendChild(badges);
+
+        head.appendChild(info);
+        row.appendChild(head);
+
+        var controls = document.createElement('div');
+        controls.className = 'material-controls';
+
+        var field = document.createElement('div');
+        field.className = 'material-price-field';
+        var inputId = 'material-price-' + resultKey(material.id);
+        var label = document.createElement('label');
+        label.setAttribute('for', inputId);
+        label.textContent = 'Price (₦)';
+        var input = document.createElement('input');
+        input.type = 'number';
+        input.id = inputId;
+        input.min = '0';
+        input.step = '1';
+        input.inputMode = 'decimal';
+        input.value = String(Number(material.price) || 0);
+        input.setAttribute('aria-label', 'Price in naira for ' + title);
+        field.appendChild(label);
+        field.appendChild(input);
+        controls.appendChild(field);
+
+        var actions = document.createElement('div');
+        actions.className = 'material-actions';
+
+        var saveBtn = document.createElement('button');
+        saveBtn.type = 'button';
+        saveBtn.className = 'save-btn small';
+        saveBtn.textContent = 'Save';
+        saveBtn.addEventListener('click', function () {
+            withButtonLoading(saveBtn, 'Saving...', function () {
+                return saveMaterialPrice(material, input.value);
+            });
+        });
+        actions.appendChild(saveBtn);
+
+        if (material.hasOverride) {
+            var resetBtn = document.createElement('button');
+            resetBtn.type = 'button';
+            resetBtn.className = 'save-btn small ghost';
+            resetBtn.textContent = 'Use source';
+            resetBtn.addEventListener('click', function () {
+                withButtonLoading(resetBtn, 'Resetting...', function () {
+                    return resetMaterialPrice(material);
+                });
+            });
+            actions.appendChild(resetBtn);
+        }
+
+        controls.appendChild(actions);
+        row.appendChild(controls);
+        list.appendChild(row);
+    });
+}
+
+async function loadMaterialsData() {
+    var list = $('materials-list');
+    if (!list) {return;}
+    if (!list.children.length) {setMaterialsStatus('Loading novels...');}
+    try {
+        var data = await api('/admin/materials');
+        renderMaterials(data);
+    } catch (err) {
+        setMaterialsStatus(err.message || 'Could not load JAMB novels.', 'error');
+    }
+}
+window.loadMaterialsData = loadMaterialsData;
+
+async function saveMaterialPrice(material, rawValue) {
+    var price = Number(rawValue);
+    if (!Number.isFinite(price) || !Number.isInteger(price) || price < 0) {
+        setMaterialsStatus('Enter a whole naira amount of 0 or more.', 'error');
+        return;
+    }
+    try {
+        await api('/admin/materials', {
+            method: 'POST',
+            body: { prices: [{ id: material.id, title: String(material.title || '').slice(0, 300), price: price }] }
+        });
+        await loadMaterialsData();
+        setMaterialsStatus('Saved. "' + (material.title || 'Novel') + '" now sells for ' + formatNaira(price) + '.', 'success');
+    } catch (err) {
+        setMaterialsStatus(err.message || 'Could not save the price.', 'error');
+    }
+}
+
+async function resetMaterialPrice(material) {
+    try {
+        await api('/admin/materials', {
+            method: 'POST',
+            body: { action: 'resetPrice', id: material.id }
+        });
+        await loadMaterialsData();
+        setMaterialsStatus('Reset "' + (material.title || 'Novel') + '" to the source catalogue price.', 'success');
+    } catch (err) {
+        setMaterialsStatus(err.message || 'Could not reset the price.', 'error');
+    }
+}
+
 // ── Result PIN products, stock and orders ──────────────────────────────────
 
 function resultKey(id) {
     return String(id).replace(/[^A-Za-z0-9_-]/g, '_');
+}
+
+function setResultSettingsStatus(message, tone) {
+    var el = $('result-settings-status');
+    if (!el) {return;}
+    el.textContent = message || '';
+    el.className = 'status-msg' + (tone ? ' is-' + tone : '');
+}
+
+function setResultImageStatus(product, message, tone) {
+    var el = $('result-image-status-' + resultKey(product.id));
+    if (!el) {return;}
+    el.textContent = message || '';
+    el.className = 'status-msg result-image-status' + (tone ? ' is-' + tone : '');
+}
+
+function resultProductUpdate(product, overrides) {
+    var key = resultKey(product.id);
+    var priceEl = $('result-price-' + key);
+    var activeEl = $('result-active-' + key);
+    var update = {
+        id: product.id,
+        price: priceEl ? Number(priceEl.value) : Number(product.price),
+        active: activeEl ? activeEl.checked : Boolean(product.active),
+        // Kept from the loaded product so saving this screen never erases
+        // settings that are hidden from the simplified form.
+        cost: product.cost,
+        portalUrl: product.portalUrl,
+        instructions: product.instructions,
+        imageUrl: product.imageUrl || ''
+    };
+    if (overrides) {
+        Object.keys(overrides).forEach(function (name) { update[name] = overrides[name]; });
+    }
+    return update;
 }
 
 function renderResultSettings(products) {
@@ -168,15 +469,138 @@ function renderResultSettings(products) {
         var key = resultKey(product.id);
         var box = document.createElement('div');
         box.className = 'upload-box';
-        box.innerHTML =
-            '<h4>' + escapeHtml(product.name) + ' — ' + Number(product.available) + ' available, ' + Number(product.sold) + ' sold</h4>' +
-            '<div class="row">' +
-                '<label style="width:120px;">Price (₦):</label>' +
-                '<input type="number" min="0" step="1" style="width:auto;" id="result-price-' + key + '" value="' + Number(product.price) + '">' +
-                '<label><input type="checkbox" id="result-active-' + key + '"' + (product.active ? ' checked' : '') + '> Enabled</label>' +
-            '</div>';
+        box.setAttribute('data-product-id', product.id);
+
+        var heading = document.createElement('h4');
+        heading.textContent = product.name + ' — ' + Number(product.available) + ' available, ' + Number(product.sold) + ' sold';
+        box.appendChild(heading);
+
+        var row = document.createElement('div');
+        row.className = 'row';
+        row.innerHTML =
+            '<label style="width:120px;" for="result-price-' + key + '">Price (₦):</label>' +
+            '<input type="number" min="0" step="1" style="width:auto;" id="result-price-' + key + '" value="' + Number(product.price) + '">' +
+            '<label><input type="checkbox" id="result-active-' + key + '"' + (product.active ? ' checked' : '') + '> Enabled</label>';
+        box.appendChild(row);
+
+        var imageBox = document.createElement('div');
+        imageBox.className = 'result-image-box';
+
+        var imageTitle = document.createElement('h5');
+        imageTitle.innerHTML = '<i class="fas fa-image"></i> PIN Image (optional)';
+        imageBox.appendChild(imageTitle);
+
+        var preview = document.createElement('div');
+        preview.className = 'result-image-preview';
+        if (product.imageUrl) {
+            var img = document.createElement('img');
+            img.src = product.imageUrl;
+            img.alt = product.name + ' PIN image';
+            preview.appendChild(img);
+        } else {
+            var empty = document.createElement('span');
+            empty.textContent = 'No image uploaded';
+            preview.appendChild(empty);
+        }
+        imageBox.appendChild(preview);
+
+        var controls = document.createElement('div');
+        controls.className = 'result-image-controls';
+
+        var fileInput = document.createElement('input');
+        fileInput.type = 'file';
+        fileInput.accept = 'image/*';
+        fileInput.id = 'result-image-file-' + key;
+        fileInput.setAttribute('aria-label', 'Choose PIN image for ' + product.name);
+        controls.appendChild(fileInput);
+
+        var uploadBtn = document.createElement('button');
+        uploadBtn.type = 'button';
+        uploadBtn.className = 'save-btn small';
+        uploadBtn.innerHTML = '<i class="fas fa-upload"></i> ' + (product.imageUrl ? 'Replace Image' : 'Upload Image');
+        uploadBtn.addEventListener('click', function () {
+            withButtonLoading(uploadBtn, 'Uploading...', function () {
+                return uploadResultProductImage(product, fileInput);
+            });
+        });
+        controls.appendChild(uploadBtn);
+
+        if (product.imageUrl) {
+            var removeBtn = document.createElement('button');
+            removeBtn.type = 'button';
+            removeBtn.className = 'save-btn small ghost';
+            removeBtn.textContent = 'Remove Image';
+            removeBtn.addEventListener('click', function () {
+                withButtonLoading(removeBtn, 'Removing...', function () {
+                    return removeResultProductImage(product);
+                });
+            });
+            controls.appendChild(removeBtn);
+        }
+
+        imageBox.appendChild(controls);
+
+        var hint = document.createElement('p');
+        hint.className = 'result-image-hint';
+        hint.textContent = 'Shown with the PIN after purchase and in the receipt email. JPG, PNG, WebP or GIF, max ' + MAX_UPLOAD_MB + ' MB.';
+        imageBox.appendChild(hint);
+
+        var imageStatus = document.createElement('p');
+        imageStatus.id = 'result-image-status-' + key;
+        imageStatus.className = 'status-msg result-image-status';
+        imageStatus.setAttribute('role', 'status');
+        imageStatus.setAttribute('aria-live', 'polite');
+        imageBox.appendChild(imageStatus);
+
+        box.appendChild(imageBox);
         container.appendChild(box);
     });
+}
+
+async function saveResultProduct(product, overrides) {
+    var data = await api('/admin/result-pins', {
+        method: 'POST',
+        body: { action: 'saveProducts', products: [resultProductUpdate(product, overrides)] }
+    });
+    var saved = (data.products && data.products[0]) || product;
+    resultData.products = (resultData.products || []).map(function (item) {
+        return item.id === product.id ? saved : item;
+    });
+    renderResultSettings(resultData.products);
+    showCleanupWarning(data);
+    return saved;
+}
+
+async function uploadResultProductImage(product, input) {
+    var file = input && input.files && input.files[0];
+    if (!file) {
+        setResultImageStatus(product, 'Select an image for ' + product.name + ' first.', 'error');
+        return;
+    }
+    try {
+        var imageUrl = await uploadFileToR2(file);
+        await saveResultProduct(product, { imageUrl: imageUrl });
+        setResultImageStatus(product, 'PIN image uploaded. Buyers will see it with their PIN.', 'success');
+    } catch (err) {
+        setResultImageStatus(product, err.message || 'Could not upload the PIN image.', 'error');
+    }
+}
+
+async function removeResultProductImage(product) {
+    var confirmed = await confirmDeletion(
+        'Remove PIN image for ' + product.name + '?',
+        'Buyers will see only the PIN text after purchase until you upload another image.',
+        false
+    );
+    if (!confirmed) {
+        return;
+    }
+    try {
+        await saveResultProduct(product, { imageUrl: '' });
+        setResultImageStatus(product, 'PIN image removed.', 'success');
+    } catch (err) {
+        setResultImageStatus(product, err.message || 'Could not remove the PIN image.', 'error');
+    }
 }
 
 function renderResultOrders(orders) {
@@ -219,35 +643,26 @@ async function loadResultData() {
             });
             if (previous) {select.value = previous;}
         }
-        setText('result-settings-status', '');
+        setResultSettingsStatus('');
     } catch (err) {
-        setText('result-settings-status', err.message);
+        setResultSettingsStatus(err.message, 'error');
     }
 }
 
 window.saveResultProducts = async function () {
     var products = (resultData && resultData.products) || [];
     var updates = products.map(function (product) {
-        var key = resultKey(product.id);
-        return {
-            id: product.id,
-            price: $('result-price-' + key).value,
-            active: $('result-active-' + key).checked,
-            // Kept from the loaded product so saving prices does not erase
-            // settings that are hidden from this simplified screen.
-            cost: product.cost,
-            portalUrl: product.portalUrl,
-            instructions: product.instructions
-        };
+        return resultProductUpdate(product);
     });
     if (updates.length === 0) {return;}
     try {
         var data = await api('/admin/result-pins', { method: 'POST', body: { action: 'saveProducts', products: updates } });
         resultData.products = data.products;
         renderResultSettings(data.products);
-        setText('result-settings-status', 'Prices and settings saved.');
+        showCleanupWarning(data);
+        setResultSettingsStatus('Prices and settings saved.', 'success');
     } catch (err) {
-        setText('result-settings-status', err.message);
+        setResultSettingsStatus(err.message, 'error');
     }
 };
 
@@ -321,6 +736,7 @@ window.switchTab = async function (tabId, event) {
     }
 
     if (tabId === 'enquiries') { await loadEnquiries(); }
+    if (tabId === 'materials') { await loadMaterialsData(); }
     if (tabId === 'results') { await loadResultData(); }
     if (tabId === 'pins') { await loadPinHistory(); }
     if (tabId === 'orders') { await loadOrders(); }
@@ -898,7 +1314,7 @@ async function loadNews() {
                     '<div style="width: 85%; min-width: 220px;">' +
                         '<h4 style="margin:0 0 5px 0; color:#001f5b;">' + escapeHtml(item.title) + '</h4>' +
                         '<p style="font-size:12px; color:#888; margin:0 0 10px 0;">' + escapeHtml(date) + '</p>' +
-                        '<p style="margin:0; white-space:pre-wrap;">' + escapeHtml(item.content) + '</p>' +
+                        '<p style="margin:0; white-space:pre-wrap;">' + linkify(item.content) + '</p>' +
                         imagesHtml +
                     '</div>' +
                     '<div style="display:flex; flex-direction:column; gap:5px;">' +
@@ -960,7 +1376,7 @@ async function loadEnquiries() {
                     '<td>' + escapeHtml(enq.phone) + '</td>' +
                     '<td>' + escapeHtml(enq.email) + '</td>' +
                     '<td>' + escapeHtml(enq.exam) + '</td>' +
-                    '<td>' + escapeHtml(enq.message) + '</td>' +
+                    '<td>' + linkify(enq.message) + '</td>' +
                     '<td style="display: flex; gap: 5px; flex-wrap: wrap;">' +
                         '<button type="button" onclick="withButtonLoading(this, \'Opening...\', () => openReply(' + Number(enq.id) + '))" style="background: #0088cc; color: white; border: none; padding: 5px 10px; border-radius: 3px; cursor: pointer; font-size: 12px;">Email</button>' +
                         '<a href="' + escapeHtml(waLink) + '" target="_blank" rel="noopener" style="background: #25D366; color: white; border: none; padding: 5px 10px; border-radius: 3px; font-size: 12px; text-decoration: none; display: inline-block;">WhatsApp</a>' +
