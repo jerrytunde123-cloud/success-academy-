@@ -244,20 +244,39 @@ function loadMyPinHistory() {
         return;
     }
     pending.forEach(function (payment) {
-        var isMaterial = /^MAT_/i.test(String(payment.reference || ''));
+        var reference = String(payment.reference || '');
+        var isMaterial = /^MAT_/i.test(reference);
+        var isResult = /^RES_/i.test(reference);
         var recovery = document.createElement('div');
         recovery.style.cssText = 'background:#fff4e5;border:1px solid #f0ad4e;padding:15px;margin-bottom:15px;border-radius:8px;';
         var recoveryText = document.createElement('p');
-        recoveryText.textContent = isMaterial
-            ? 'Payment ' + payment.reference + ' may need confirmation. Retry safely to unlock your material.'
-            : 'Payment ' + payment.reference + ' may need PIN confirmation. Retry safely; completed payments return the same PIN.';
+        if (isResult) {
+            recoveryText.textContent = 'Payment ' + reference + (payment.productName ? ' (' + payment.productName + ')' : '') +
+                ' is confirmed. Click below to check your PIN status.';
+        } else {
+            recoveryText.textContent = isMaterial
+                ? 'Payment ' + reference + ' may need confirmation. Retry safely to unlock your material.'
+                : 'Payment ' + reference + ' may need PIN confirmation. Retry safely; completed payments return the same PIN.';
+        }
         var recoveryButton = document.createElement('button');
         recoveryButton.type = 'button';
         recoveryButton.className = 'btn-buy';
-        recoveryButton.textContent = isMaterial ? 'Recover Access' : 'Recover PIN';
+        recoveryButton.textContent = isResult ? 'Check PIN' : (isMaterial ? 'Recover Access' : 'Recover PIN');
         recoveryButton.onclick = function () {
             withButtonLoading(recoveryButton, 'Checking payment...', function () {
-                var claim = isMaterial ? claimMaterialPayment(payment.reference, 0) : claimPayment(payment.reference, 0);
+                if (isResult) {
+                    return claimResultPayment(reference, 0).then(function (data) {
+                        if (data && data.pin) {
+                            try { removePendingPayment(reference); } catch (_err) { /* optional */ }
+                            showPage('results', { skipHistory: true });
+                            loadMyPinHistory();
+                        } else if (data && data.awaitingPin) {
+                            recoveryText.textContent = 'Payment confirmed. This PIN is still out of stock; support has been notified and it will appear here once restocked.';
+                        }
+                        return data;
+                    });
+                }
+                var claim = isMaterial ? claimMaterialPayment(reference, 0) : claimPayment(reference, 0);
                 return Promise.resolve(claim).then(loadMyPinHistory);
             });
         };
@@ -1536,17 +1555,13 @@ function renderResultProducts(products) {
         price.style.cssText = 'font-weight:bold; color:#001f5b; margin:6px 0;';
         price.textContent = '₦' + Number(product.price).toLocaleString();
 
-        var stock = document.createElement('p');
-        stock.style.cssText = 'font-size:12px; color:#666; margin:0 0 10px;';
-        stock.textContent = product.available + ' available';
-
         var isJambPortal = product.id === 'jamb-epin' || product.jambPortal === true;
         var button = document.createElement('button');
         button.className = 'btn-buy';
-        // The JAMB card always opens the portal: customers also need it to
-        // check status or retrieve a PIN when stock is temporarily empty.
-        button.textContent = isJambPortal ? 'Buy PIN' : (product.available > 0 ? 'Buy Now' : 'Out of Stock');
-        button.disabled = isJambPortal ? false : product.available === 0;
+        // Never show an out-of-stock state publicly. If stock runs out, the
+        // buyer can still pay and the admin is notified to restock quickly.
+        button.textContent = isJambPortal ? 'Buy PIN' : 'Buy Now';
+        button.disabled = false;
         button.onclick = function () {
             if (isJambPortal) {
                 showPage('jamb-epin');
@@ -1558,7 +1573,6 @@ function renderResultProducts(products) {
         card.appendChild(img);
         card.appendChild(title);
         card.appendChild(price);
-        card.appendChild(stock);
         card.appendChild(button);
         grid.appendChild(card);
     });
@@ -1710,6 +1724,22 @@ function claimResultPayment(reference, attempt) {
         })
         .then(function (data) {
             setResultText('result-status', '');
+            try {
+                if (data && data.awaitingPin) {
+                    addPendingPayment({
+                        reference: data.reference || reference,
+                        productId: data.productId || '',
+                        productName: data.productName || 'Result PIN',
+                        email: data.email || '',
+                        productType: 'result',
+                        date: data.date || new Date().toISOString()
+                    });
+                } else {
+                    removePendingPayment(data && data.reference ? data.reference : reference);
+                }
+            } catch (_err) {
+                // Recovery details are best-effort if browser storage is unavailable.
+            }
             clearReturnedPayment(reference);
             showResultSuccess(data);
             return data;
@@ -1781,17 +1811,14 @@ function renderJambConfig(config) {
             var option = document.createElement('option');
             option.value = type.key;
             option.textContent = (type.optionName || type.typeName || type.name) +
-                ' (₦' + Number(type.price).toLocaleString() + ')' +
-                (type.available > 0 ? '' : ' - Out of stock');
-            option.disabled = !(type.available > 0);
+                ' (₦' + Number(type.price).toLocaleString() + ')';
             select.appendChild(option);
         });
     }
 
     if (submit) {
-        var hasStock = types.some(function (type) { return type.available > 0; });
-        submit.disabled = !hasStock;
-        submit.textContent = hasStock ? 'Proceed to Payment' : 'Out of Stock';
+        submit.disabled = types.length === 0;
+        submit.textContent = types.length === 0 ? 'Unavailable' : 'Proceed to Payment';
     }
 }
 
@@ -1827,12 +1854,35 @@ function showJambOrderSuccess(data) {
     currentJambDelivery = data;
     jambEpinSwitchTab('buy');
     var typeName = data.jambTypeName || data.productName || 'JAMB ePIN';
+    var awaiting = Boolean(data.awaitingPin) || !data.pin;
+    panel.classList.remove('jep-hidden');
+
+    if (awaiting) {
+        panel.innerHTML =
+            '<h2>✅ Payment Successful!</h2>' +
+            '<p>Order ID: <strong style="font-size:1.2em; color:#e67e22;">' + escapeHtml(data.reference || '') + '</strong></p>' +
+            '<p>Type: <strong>' + escapeHtml(typeName) + '</strong></p>' +
+            '<p>Profile Code: <strong>' + escapeHtml(data.profileCode || '') + '</strong></p>' +
+            '<p>Amount Paid: <strong>₦' + Number(data.amount || 0).toLocaleString() + '</strong></p>' +
+            '<div class="jep-help-box" style="background:#fff8e1; border:1px solid #f0ad4e; margin:15px 0;">' +
+                '<p style="color:#9a6700; font-weight:bold; margin:0 0 6px;">Your ePIN is being processed ⏳</p>' +
+                '<p style="margin:0;">Our team will generate your JAMB ePIN using your Profile Code and add it to this order. ' +
+                'Check back here later using <strong>Check Status</strong> with your Order ID or Profile Code — your ePIN will appear automatically once ready. ' +
+                'We will also email it to <strong>' + escapeHtml(data.email || 'your email') + '</strong>.</p>' +
+            '</div>' +
+            '<p style="font-size:0.9em;">Keep your Order ID safe. You can safely close this page.</p>' +
+            '<a class="jep-btn-link" onclick="jambEpinSwitchTab(\'status\')">Click here to check status later</a>';
+        if (typeof panel.scrollIntoView === 'function') {
+            panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
+        return;
+    }
+
     var portalUrl = data.portalUrl || (jambConfig && jambConfig.portalUrl) || 'https://efacility.jamb.gov.ng/';
     if (!/^https?:\/\//i.test(String(portalUrl))) {portalUrl = 'https://efacility.jamb.gov.ng/';}
     var instructions = data.instructions || (jambConfig && jambConfig.instructions) || '';
     var rawImageUrl = String(data.imageUrl || (jambConfig && jambConfig.imageUrl) || '').trim();
     var safeImageUrl = /^https?:\/\//i.test(rawImageUrl) || /^\/?assets\//i.test(rawImageUrl);
-    panel.classList.remove('jep-hidden');
     panel.innerHTML =
         '<h2>✅ Payment Successful!</h2>' +
         '<p>Order ID: <strong style="font-size:1.2em; color:#e67e22;">' + escapeHtml(data.reference || '') + '</strong></p>' +
@@ -1856,10 +1906,18 @@ function showJambOrderSuccess(data) {
             withButtonLoading(this, 'Sending...', function () { return sendJambEmail(currentJambDelivery); });
         };
     }
-    if (panel.scrollIntoView) {
+    if (typeof panel.scrollIntoView === 'function') {
         panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
-    sendJambEmail(data);
+    if (data.emailedAt) {
+        var statusEl = document.getElementById('jamb-email-status');
+        if (statusEl) {
+            statusEl.textContent = 'Receipt sent to ' + (data.email || 'your email') + '.';
+            statusEl.style.color = 'green';
+        }
+    } else {
+        sendJambEmail(data);
+    }
 }
 
 async function jambClaimPayment(reference, attempt) {
@@ -2015,7 +2073,15 @@ async function jambEpinCheckStatus() {
         if (!response.ok) {throw new Error(data.error || 'Order not found. Check your Order ID or Profile Code.');}
         var order = data.order || {};
         var statusHtml = '';
-        if (order.status === 'paid') {
+        if (order.status === 'paid' && order.awaitingPin) {
+            statusHtml =
+                '<div style="background:#fff8e1; border:1px solid #f0ad4e; padding:15px; border-radius:5px; margin-top:10px;">' +
+                    '<p style="color:#9a6700; font-weight:bold; margin-top:0;">Status: Payment Confirmed – ePIN Pending ⏳</p>' +
+                    '<p>Your payment is confirmed. Our team is generating your JAMB ePIN using your Profile Code' +
+                        (order.profileCode ? ' <strong>' + escapeHtml(order.profileCode) + '</strong>' : '') + '.</p>' +
+                    '<p style="margin-bottom:0;">Check back here shortly — your ePIN will appear on this page automatically once it is ready.</p>' +
+                '</div>';
+        } else if (order.status === 'paid') {
             var portalUrl = order.portalUrl || (jambConfig && jambConfig.portalUrl) || 'https://efacility.jamb.gov.ng/';
             if (!/^https?:\/\//i.test(String(portalUrl))) {portalUrl = 'https://efacility.jamb.gov.ng/';}
             var statusImageUrl = String(order.imageUrl || '').trim();
@@ -2039,6 +2105,7 @@ async function jambEpinCheckStatus() {
             '<h2>Order Details</h2>' +
             '<p><strong>Order ID:</strong> ' + escapeHtml(order.reference || '') + '</p>' +
             '<p><strong>Type:</strong> ' + escapeHtml(order.typeName || order.productName || '') + '</p>' +
+            (order.profileCode ? '<p><strong>Profile Code:</strong> ' + escapeHtml(order.profileCode) + '</p>' : '') +
             '<p><strong>Amount:</strong> ₦' + Number(order.amount || 0).toLocaleString() + '</p>' +
             statusHtml;
     } catch (error) {
@@ -2145,25 +2212,46 @@ function showResultSuccess(data) {
     var panel = document.getElementById('result-success');
     if (!panel) {return;}
 
-    setResultText('result-pin', data.pin);
+    var awaiting = Boolean(data.awaitingPin) || !data.pin;
+    setResultText('result-pin', data.pin || '');
     setResultText('result-serial', data.serial || '');
     setResultText('result-reference-line', 'Reference: ' + data.reference);
     setResultText('result-credential-label', data.serial ? 'PIN and serial' : 'token');
 
+    var credentialIntro = document.getElementById('result-credential-intro');
+    if (credentialIntro) {credentialIntro.style.display = awaiting ? 'none' : 'block';}
+    var pinEl = document.getElementById('result-pin');
+    if (pinEl) {pinEl.style.display = awaiting ? 'none' : 'block';}
+
+    var awaitingBox = document.getElementById('result-awaiting-box');
+    if (awaitingBox) {
+        awaitingBox.style.display = awaiting ? 'block' : 'none';
+        if (awaiting) {
+            awaitingBox.innerHTML =
+                '<strong style="color:#9a6700;">Your payment is confirmed, but this PIN is temporarily out of stock.</strong>' +
+                '<p style="margin:8px 0 0;">Our team has been notified to restock it quickly. Keep your reference <strong>' +
+                    escapeHtml(data.reference || '') + '</strong>.</p>' +
+                '<p style="margin:8px 0 0;">Your PIN will appear here when you check again from ' +
+                    '<a href="/my-pins" onclick="showPage(\'history\'); return false;" style="color:#0088cc; font-weight:bold;">My PINs</a>' +
+                    ' on this device. We will also email it to <strong>' +
+                    escapeHtml(data.email || 'your email') + '</strong> once it is ready.</p>';
+        }
+    }
+
     var serialLine = document.getElementById('result-serial-line');
-    if (serialLine) {serialLine.style.display = data.serial ? 'block' : 'none';}
+    if (serialLine) {serialLine.style.display = (!awaiting && data.serial) ? 'block' : 'none';}
 
     var portalLink = document.getElementById('result-portal-link');
     if (portalLink) {
         portalLink.href = data.portalUrl || '#';
-        portalLink.style.display = data.portalUrl ? 'inline' : 'none';
+        portalLink.style.display = (!awaiting && data.portalUrl) ? 'inline' : 'none';
     }
 
     var imageWrap = document.getElementById('result-image-wrap');
     var imageEl = document.getElementById('result-image');
     if (imageWrap && imageEl) {
         var rawImageUrl = String(data.imageUrl || '').trim();
-        var safeImageUrl = /^https?:\/\//i.test(rawImageUrl) || /^\/?assets\//i.test(rawImageUrl);
+        var safeImageUrl = !awaiting && (/^https?:\/\//i.test(rawImageUrl) || /^\/?assets\//i.test(rawImageUrl));
         if (safeImageUrl) {
             imageEl.onerror = function () { imageWrap.style.display = 'none'; };
             imageEl.src = rawImageUrl;
@@ -2178,7 +2266,7 @@ function showResultSuccess(data) {
 
     var instructionsEl = document.getElementById('result-instructions');
     if (instructionsEl) {
-        var instructions = String(data.instructions || '').trim();
+        var instructions = awaiting ? '' : String(data.instructions || '').trim();
         if (instructions) {
             instructionsEl.innerHTML = linkify(instructions);
             instructionsEl.style.display = 'block';
@@ -2190,23 +2278,38 @@ function showResultSuccess(data) {
 
     var downloadButton = document.getElementById('result-download-btn');
     if (downloadButton) {
-        downloadButton.onclick = function () {
-            window.location.href = resultVoucherUrl(data);
-        };
+        downloadButton.style.display = awaiting ? 'none' : 'inline-block';
+        if (!awaiting) {
+            downloadButton.onclick = function () {
+                window.location.href = resultVoucherUrl(data);
+            };
+        }
     }
 
     var retryButton = document.getElementById('result-email-retry');
     if (retryButton) {
         retryButton.style.display = 'none';
-        retryButton.onclick = function () {
-            withButtonLoading(this, 'Sending...', function () { return sendResultEmail(currentResultDelivery); });
-        };
+        if (!awaiting) {
+            retryButton.onclick = function () {
+                withButtonLoading(this, 'Sending...', function () { return sendResultEmail(currentResultDelivery); });
+            };
+        }
     }
 
-    setResultText('result-email-status', 'Sending email...');
+    if (awaiting) {
+        setResultText('result-email-status', '');
+    } else if (data.emailedAt) {
+        setResultText('result-email-status', 'Receipt sent to ' + (data.email || 'your email') + '.');
+    } else {
+        setResultText('result-email-status', 'Sending email...');
+    }
     panel.style.display = 'block';
-    panel.scrollIntoView({ block: 'center' });
-    sendResultEmail(data);
+    if (typeof panel.scrollIntoView === 'function') {
+        panel.scrollIntoView({ block: 'center' });
+    }
+    if (!awaiting && !data.emailedAt) {
+        sendResultEmail(data);
+    }
 }
 
 function saveMaterialLocally(data) {

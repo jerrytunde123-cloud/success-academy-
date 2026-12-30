@@ -16,6 +16,7 @@ var currentDeleteResolve = null;
 var currentDeleteRequiresPhrase = false;
 var resultData = null;
 var materialData = null;
+var adminAlertTimer = null;
 
 function $(id) { return document.getElementById(id); }
 
@@ -196,6 +197,8 @@ async function loadEmailJSConfig() {
 }
 
 function showLoginScreen() {
+    stopAdminAlertPolling();
+    renderAdminAlertBanner([]);
     $('login-screen').style.display = 'block';
     $('dashboard').style.display = 'none';
     $('login-error').style.display = 'none';
@@ -214,6 +217,88 @@ function showCleanupWarning(result) {
         alert(result.warning);
     }
 }
+
+function formatAdminDateTime(value) {
+    var text = String(value || '');
+    if (!text) {return '';}
+    return text.replace('T', ' ').slice(0, 16);
+}
+
+function stopAdminAlertPolling() {
+    if (adminAlertTimer) {
+        window.clearInterval(adminAlertTimer);
+        adminAlertTimer = null;
+    }
+}
+
+function renderAdminAlertBanner(alerts) {
+    var banner = $('admin-alert-banner');
+    if (!banner) {return;}
+    var list = Array.isArray(alerts) ? alerts : [];
+    if (list.length === 0) {
+        banner.style.display = 'none';
+        banner.innerHTML = '';
+        document.title = 'Admin Dashboard | Success Academy';
+        return;
+    }
+    var jambCount = list.filter(function (order) { return order.isJamb; }).length;
+    var resultCount = list.length - jambCount;
+    var preview = list.slice(0, 5).map(function (order) {
+        var details = order.isJamb
+            ? 'Profile Code: ' + (order.profileCode || '')
+            : 'Paid while out of stock';
+        if (order.email) {details += ' • ' + order.email;}
+        return '<li><strong>' + escapeHtml(order.reference) + '</strong> — ' +
+            escapeHtml(order.productName || order.productId) + ' (' + escapeHtml(details) + ')</li>';
+    }).join('');
+    if (list.length > 5) {
+        preview += '<li>…and ' + (list.length - 5) + ' more</li>';
+    }
+    var buttons = '';
+    if (jambCount > 0) {
+        buttons += '<button type="button" class="save-btn small" onclick="openAdminTab(\'jamb-epin\')">Open JAMB ePIN (' + jambCount + ')</button>';
+    }
+    if (resultCount > 0) {
+        buttons += '<button type="button" class="save-btn small" onclick="openAdminTab(\'results\')">Open Result PINs (' + resultCount + ')</button>';
+    }
+    banner.innerHTML =
+        '<h4>⚠️ Action needed: ' + list.length + ' paid order' + (list.length === 1 ? '' : 's') + ' waiting for PIN' + (list.length === 1 ? '' : 's') + '</h4>' +
+        '<div>Customers have paid and need fulfilment:</div>' +
+        '<ul>' + preview + '</ul>' +
+        '<div class="admin-alert-actions">' + buttons + '</div>';
+    banner.style.display = 'block';
+    document.title = '(' + list.length + ') Admin Dashboard | Success Academy';
+}
+
+async function loadAdminAlerts() {
+    try {
+        var data = await api('/admin/result-pins?alerts=1');
+        renderAdminAlertBanner(data.alerts || []);
+    } catch (_err) {
+        // Keep the last known banner if the background refresh fails.
+    }
+}
+
+function startAdminAlertPolling() {
+    stopAdminAlertPolling();
+    loadAdminAlerts();
+    adminAlertTimer = window.setInterval(loadAdminAlerts, 30000);
+}
+
+window.openAdminTab = function (tabId) {
+    var tabs = Array.prototype.slice.call(document.querySelectorAll('.tab'));
+    var target = tabs.find(function (tab) {
+        var onclick = tab.getAttribute('onclick') || '';
+        return onclick.indexOf("'" + tabId + "'") !== -1 || onclick.indexOf('"' + tabId + '"') !== -1;
+    });
+    if (target) {
+        withButtonLoading(target, 'Loading...', function () {
+            return window.switchTab(tabId, { target: target });
+        });
+    } else {
+        window.switchTab(tabId);
+    }
+};
 
 // ── JAMB novel prices ──────────────────────────────────────────────────────
 
@@ -460,6 +545,119 @@ function resultProductUpdate(product, overrides) {
     return update;
 }
 
+function setStockPinStatus(context, message, tone) {
+    var id = context === 'jamb' ? 'jamb-inventory-status' : 'result-inventory-status';
+    var el = $(id) || $(context === 'jamb' ? 'jamb-status' : 'result-add-status');
+    if (!el) {return;}
+    el.textContent = message || '';
+    el.className = 'status-msg' + (tone ? ' is-' + tone : '');
+    if (el.id === 'result-add-status') {
+        el.style.color = tone === 'success' ? '#1a7f37' : (tone === 'error' ? '#b42318' : '#666');
+    }
+}
+
+function stockPinImageControls(item, context) {
+    var id = Number(item.id);
+    var prefix = context === 'jamb' ? 'jamb' : 'result';
+    var fileId = prefix + '-pin-image-file-' + id;
+    var remove = item.imageUrl
+        ? '<button type="button" class="save-btn small ghost" onclick="withButtonLoading(this, \'Removing...\', () => removeStockPinImage(' + id + ', \'' + prefix + '\'))">Remove Image</button>'
+        : '';
+    return '<div class="pin-image-controls">' +
+        (item.imageUrl
+            ? '<img src="' + escapeHtml(item.imageUrl) + '" alt="PIN image">'
+            : '<span style="font-size:12px; color:#888;">No image</span>') +
+        '<input type="file" id="' + fileId + '" accept="image/*" aria-label="Choose image for PIN ' + escapeHtml(item.pin) + '">' +
+        '<button type="button" class="save-btn small" onclick="withButtonLoading(this, \'Uploading...\', () => uploadStockPinImage(' + id + ', \'' + prefix + '\'))">' + (item.imageUrl ? 'Replace Image' : 'Upload Image') + '</button>' +
+        remove +
+        '</div>';
+}
+
+async function uploadStockPinImage(pinId, context) {
+    var prefix = context === 'jamb' ? 'jamb' : 'result';
+    var input = $(prefix + '-pin-image-file-' + pinId);
+    var file = input && input.files && input.files[0];
+    if (!file) {
+        setStockPinStatus(prefix, 'Choose an image for this PIN first.', 'error');
+        return;
+    }
+    try {
+        var imageUrl = await uploadFileToR2(file);
+        await api('/admin/result-pins', {
+            method: 'POST',
+            body: { action: 'updatePinImage', id: pinId, imageUrl: imageUrl }
+        });
+        await loadResultData();
+        setStockPinStatus(prefix, 'PIN image saved. Buyers will receive this image with the PIN.', 'success');
+    } catch (err) {
+        setStockPinStatus(prefix, err.message || 'Could not upload the PIN image.', 'error');
+    }
+}
+window.uploadStockPinImage = uploadStockPinImage;
+
+async function removeStockPinImage(pinId, context) {
+    var prefix = context === 'jamb' ? 'jamb' : 'result';
+    var confirmed = await confirmDeletion(
+        'Remove image from this PIN?',
+        'Buyers will see the default product image (if any) until you upload another image.',
+        false
+    );
+    if (!confirmed) {return;}
+    try {
+        await api('/admin/result-pins', {
+            method: 'POST',
+            body: { action: 'updatePinImage', id: pinId, imageUrl: '' }
+        });
+        await loadResultData();
+        setStockPinStatus(prefix, 'PIN image removed. The default product image will be used if set.', 'success');
+    } catch (err) {
+        setStockPinStatus(prefix, err.message || 'Could not remove the PIN image.', 'error');
+    }
+}
+window.removeStockPinImage = removeStockPinImage;
+
+window.deleteResultPin = async function (id) {
+    var confirmed = await confirmDeletion('Delete this PIN?', 'Only unused PINs can be deleted.', false);
+    if (!confirmed) {return;}
+    try {
+        await api('/admin/result-pins', { method: 'POST', body: { action: 'deletePin', id: id } });
+        await loadResultData();
+        setStockPinStatus('result', 'PIN deleted.', 'success');
+    } catch (err) {
+        setStockPinStatus('result', err.message || 'Could not delete the PIN.', 'error');
+    }
+};
+
+function renderResultInventory(stock, products) {
+    var body = $('result-inventory-body');
+    if (!body) {return;}
+    body.innerHTML = '';
+    var list = Array.isArray(stock) ? stock : [];
+    if (list.length === 0) {
+        body.innerHTML = '<tr><td colspan="5">No result PINs in stock yet.</td></tr>';
+        return;
+    }
+    var productNames = {};
+    (products || []).forEach(function (product) { productNames[product.id] = product.name; });
+    list.forEach(function (item) {
+        var status = item.status === 'available' ? 'Available'
+            : item.status === 'sold' ? 'Used'
+                : item.status === 'reserved' ? 'Reserved' : item.status;
+        var row = document.createElement('tr');
+        var action = item.status === 'available'
+            ? '<button type="button" class="danger-btn" onclick="withButtonLoading(this, \'Deleting...\', () => deleteResultPin(' + Number(item.id) + '))">Delete</button>'
+            : '';
+        row.innerHTML =
+            '<td><strong>' + escapeHtml(item.pin) + '</strong>' +
+                (item.serial ? '<br><span style="font-size:12px; color:#666;">' + escapeHtml(item.serial) + '</span>' : '') + '</td>' +
+            '<td>' + escapeHtml(productNames[item.productId] || item.productName || item.productId) + '</td>' +
+            '<td>' + escapeHtml(status) + '</td>' +
+            '<td>' + stockPinImageControls(item, 'result') + '</td>' +
+            '<td>' + action + '</td>';
+        body.appendChild(row);
+    });
+}
+
 function renderResultSettings(products) {
     var container = $('result-products-form');
     if (!container) {return;}
@@ -487,7 +685,7 @@ function renderResultSettings(products) {
         imageBox.className = 'result-image-box';
 
         var imageTitle = document.createElement('h5');
-        imageTitle.innerHTML = '<i class="fas fa-image"></i> PIN Image (optional)';
+        imageTitle.innerHTML = '<i class="fas fa-image"></i> Default PIN Image (optional)';
         imageBox.appendChild(imageTitle);
 
         var preview = document.createElement('div');
@@ -542,7 +740,7 @@ function renderResultSettings(products) {
 
         var hint = document.createElement('p');
         hint.className = 'result-image-hint';
-        hint.textContent = 'Shown with the PIN after purchase and in the receipt email. JPG, PNG, WebP or GIF, max ' + MAX_UPLOAD_MB + ' MB.';
+        hint.textContent = 'Used only when a PIN has no image of its own. You can upload a separate image for each PIN under Current Inventory. JPG, PNG, WebP or GIF, max ' + MAX_UPLOAD_MB + ' MB.';
         imageBox.appendChild(hint);
 
         var imageStatus = document.createElement('p');
@@ -608,24 +806,83 @@ function renderResultOrders(orders) {
     if (!body) {return;}
     body.innerHTML = '';
     if (!orders || orders.length === 0) {
-        body.innerHTML = '<tr><td colspan="7">No result PIN orders yet.</td></tr>';
+        body.innerHTML = '<tr><td colspan="8">No result PIN orders yet.</td></tr>';
         return;
     }
+    var stock = (resultData && resultData.stock) || [];
     orders.forEach(function (order) {
         var row = document.createElement('tr');
         var pending = order.status === 'pending';
+        var awaiting = order.status === 'paid' && !order.pin;
+        var statusHtml = awaiting
+            ? '<span class="order-awaiting">Paid – awaiting stock</span>'
+            : escapeHtml(order.status);
+        var pinHtml = order.pin
+            ? '<strong style="color:green;">' + escapeHtml(order.pin) + '</strong>' +
+              (order.serial ? '<br><span style="font-size:12px; color:#666;">' + escapeHtml(order.serial) + '</span>' : '') +
+              (order.imageUrl ? '<br><img src="' + escapeHtml(order.imageUrl) + '" alt="PIN image" style="max-width:64px; max-height:48px; object-fit:contain; border:1px solid #ddd; border-radius:4px; margin-top:4px;">' : '')
+            : '—';
+        var actionParts = [];
+        if (awaiting) {
+            var available = stock.filter(function (item) {
+                return item.productId === order.productId && item.status === 'available';
+            });
+            if (available.length > 0) {
+                var options = '';
+                available.forEach(function (item) {
+                    options += '<option value="' + Number(item.id) + '">' + escapeHtml(item.pin) + '</option>';
+                });
+                actionParts.push(
+                    '<div class="jamb-assign-box">' +
+                    '<select id="result-assign-' + escapeHtml(order.reference) + '" aria-label="PIN for ' + escapeHtml(order.reference) + '">' + options + '</select>' +
+                    '<button type="button" class="save-btn small" onclick="withButtonLoading(this, \'Assigning...\', () => assignResultOrderPin(\'' + escapeHtml(order.reference) + '\'))">Assign PIN</button>' +
+                    '</div>'
+                );
+            } else {
+                actionParts.push('<span class="order-awaiting">Waiting for stock</span>');
+            }
+        }
+        if (order.pin) {
+            actionParts.push('<button type="button" class="save-btn small" onclick="withButtonLoading(this, \'Sending...\', () => sendResultReceipt(\'' + escapeHtml(order.reference) + '\', true))">Send Receipt</button>');
+        }
+        actionParts.push(pending
+            ? '<button type="button" class="danger-btn" disabled title="Pending orders cannot be deleted">Delete</button>'
+            : '<button type="button" class="danger-btn" onclick="withButtonLoading(this, \'Deleting...\', () => deleteResultOrder(\'' + escapeHtml(order.reference) + '\'))">Delete</button>');
         row.innerHTML =
             '<td>' + escapeHtml(String(order.createdAt).slice(0, 10)) + '</td>' +
             '<td>' + escapeHtml(order.reference) + '</td>' +
             '<td>' + escapeHtml(order.productName || order.productId) + '</td>' +
             '<td>₦' + Number(order.amount / 100).toLocaleString() + '</td>' +
-            '<td>' + escapeHtml(order.status) + '</td>' +
+            '<td>' + statusHtml + '</td>' +
             '<td>' + escapeHtml(order.email) + '</td>' +
-            '<td>' + (pending
-                ? '<button type="button" class="danger-btn" disabled title="Pending orders cannot be deleted">Delete</button>'
-                : '<button type="button" class="danger-btn" onclick="withButtonLoading(this, \'Deleting...\', () => deleteResultOrder(\'' + escapeHtml(order.reference) + '\'))">Delete</button>') + '</td>';
+            '<td>' + pinHtml + '</td>' +
+            '<td><div class="jamb-assign-box">' + actionParts.join(' ') + '</div></td>';
         body.appendChild(row);
     });
+}
+
+function renderResultAlerts(alerts) {
+    var container = $('result-alert-list');
+    if (!container) {return;}
+    var list = (alerts || []).filter(function (order) { return !order.isJamb; });
+    if (list.length === 0) {
+        container.innerHTML = '';
+        return;
+    }
+    var items = list.map(function (order) {
+        return '<li><strong>' + escapeHtml(order.reference) + '</strong> — ' +
+            escapeHtml(order.productName || order.productId) +
+            ' • ' + escapeHtml(order.email || '') +
+            ' • ₦' + Number((Number(order.amount) || 0) / 100).toLocaleString() +
+            '<br><span style="font-size:12px; color:#666;">Paid ' +
+            escapeHtml(formatAdminDateTime(order.paidAt || order.createdAt)) + '</span></li>';
+    }).join('');
+    container.innerHTML =
+        '<div class="fulfillment-alert-box">' +
+            '<h4>⚠️ Paid while out of stock – restock needed</h4>' +
+            '<p style="margin:0;">These customers have paid and are waiting for a PIN. Add PINs in the Add PINs box below and waiting orders are assigned automatically (oldest first), or assign an available PIN from Recent Orders.</p>' +
+            '<ul>' + items + '</ul>' +
+        '</div>';
 }
 
 function setJambStatus(message, tone) {
@@ -792,7 +1049,7 @@ function renderJambInventory(stock, types) {
     if (!body) {return;}
     body.innerHTML = '';
     if (!stock || stock.length === 0) {
-        body.innerHTML = '<tr><td colspan="4">No JAMB ePINs in stock yet.</td></tr>';
+        body.innerHTML = '<tr><td colspan="5">No JAMB ePINs in stock yet.</td></tr>';
         return;
     }
     var typeNames = {};
@@ -809,9 +1066,35 @@ function renderJambInventory(stock, types) {
             '<td><strong>' + escapeHtml(item.pin) + '</strong></td>' +
             '<td>' + escapeHtml(typeNames[item.productId] || item.productName || item.productId) + '</td>' +
             '<td>' + escapeHtml(status) + '</td>' +
+            '<td>' + stockPinImageControls(item, 'jamb') + '</td>' +
             '<td>' + action + '</td>';
         body.appendChild(row);
     });
+}
+
+function renderJambAlerts(alerts) {
+    var container = $('jamb-alert-list');
+    if (!container) {return;}
+    var list = (alerts || []).filter(function (order) { return order.isJamb; });
+    if (list.length === 0) {
+        container.innerHTML = '';
+        return;
+    }
+    var items = list.map(function (order) {
+        return '<li><strong>' + escapeHtml(order.reference) + '</strong> — ' +
+            escapeHtml(order.productName || order.productId) +
+            ' • Profile Code: <strong>' + escapeHtml(order.profileCode || '') + '</strong>' +
+            ' • ' + escapeHtml(order.email || '') +
+            (order.phone ? ' • ' + escapeHtml(order.phone) : '') +
+            '<br><span style="font-size:12px; color:#666;">Paid ' +
+            escapeHtml(formatAdminDateTime(order.paidAt || order.createdAt)) + '</span></li>';
+    }).join('');
+    container.innerHTML =
+        '<div class="fulfillment-alert-box">' +
+            '<h4>⚠️ Paid JAMB orders waiting for ePIN</h4>' +
+            '<p style="margin:0;">Generate each buyer\'s ePIN using their Profile Code, then enter it against the matching order in Customer Orders below. The buyer can then see it immediately from Check Status (Order ID or Profile Code).</p>' +
+            '<ul>' + items + '</ul>' +
+        '</div>';
 }
 
 function renderJambOrders(orders, types, stock) {
@@ -828,48 +1111,82 @@ function renderJambOrders(orders, types, stock) {
         var row = document.createElement('tr');
         var typeName = typeNames[order.productId] || order.productName || order.productId;
         var customer = [order.email, order.phone].filter(Boolean).join(' • ');
+        var awaiting = order.status === 'paid' && !order.pin;
         var actionHtml = '';
+        var available = (stock || []).filter(function (item) {
+            return item.productId === order.productId && item.status === 'available';
+        });
         if (order.status === 'pending') {
-            var available = (stock || []).filter(function (item) {
-                return item.productId === order.productId && item.status === 'available';
-            });
-            var options = '<option value="">Reserved PIN' + (order.pin ? ' (' + escapeHtml(order.pin) + ')' : ' (auto)') + '</option>';
+            var options = '<option value="">Reserved / Auto PIN' + (order.pin ? ' (' + escapeHtml(order.pin) + ')' : '') + '</option>';
             available.forEach(function (item) {
                 options += '<option value="' + Number(item.id) + '">' + escapeHtml(item.pin) + '</option>';
             });
             actionHtml =
                 '<div class="jamb-assign-box">' +
                 '<select id="jamb-assign-' + escapeHtml(order.reference) + '" aria-label="PIN for ' + escapeHtml(order.reference) + '">' + options + '</select>' +
-                '<button type="button" class="save-btn small" onclick="withButtonLoading(this, \'Assigning...\', () => assignJambOrderPin(\'' + escapeHtml(order.reference) + '\'))">Assign PIN</button>' +
+                '<button type="button" class="save-btn small" onclick="withButtonLoading(this, \'Assigning...\', () => assignJambOrderPin(\'' + escapeHtml(order.reference) + '\', false))">Assign PIN</button>' +
                 '</div>';
-        } else {
+        } else if (awaiting) {
             var deleteButton = '<button type="button" class="danger-btn" onclick="withButtonLoading(this, \'Deleting...\', () => deleteJambOrder(\'' + escapeHtml(order.reference) + '\'))">Delete</button>';
+            var stockAction = '';
+            if (available.length > 0) {
+                var stockOptions = '';
+                available.forEach(function (item) {
+                    stockOptions += '<option value="' + Number(item.id) + '">' + escapeHtml(item.pin) + '</option>';
+                });
+                stockAction =
+                    '<div class="jamb-assign-box" style="margin-top:6px;">' +
+                    '<select id="jamb-assign-' + escapeHtml(order.reference) + '" aria-label="Stock PIN for ' + escapeHtml(order.reference) + '">' + stockOptions + '</select>' +
+                    '<button type="button" class="save-btn small" onclick="withButtonLoading(this, \'Assigning...\', () => assignJambOrderPin(\'' + escapeHtml(order.reference) + '\', false))">Use Stock PIN</button>' +
+                    '</div>';
+            }
+            actionHtml =
+                '<div class="jamb-assign-box">' +
+                '<input type="text" id="jamb-manual-' + escapeHtml(order.reference) + '" placeholder="Enter generated ePIN" aria-label="ePIN for ' + escapeHtml(order.reference) + '">' +
+                '<input type="file" id="jamb-manual-image-' + escapeHtml(order.reference) + '" accept="image/*" aria-label="Optional PIN image for ' + escapeHtml(order.reference) + '">' +
+                '<button type="button" class="save-btn small" onclick="withButtonLoading(this, \'Saving...\', () => assignJambOrderPin(\'' + escapeHtml(order.reference) + '\', true))">Save ePIN</button>' +
+                '</div>' + stockAction + '<div style="margin-top:6px;">' + deleteButton + '</div>';
+        } else {
+            var deleteBtn = '<button type="button" class="danger-btn" onclick="withButtonLoading(this, \'Deleting...\', () => deleteJambOrder(\'' + escapeHtml(order.reference) + '\'))">Delete</button>';
             if (order.status === 'paid') {
-                actionHtml = '<strong style="color:green;">' + escapeHtml(order.pin || '') + '</strong> ' + deleteButton;
+                actionHtml =
+                    '<strong style="color:green; word-break:break-all;">' + escapeHtml(order.pin || '') + '</strong>' +
+                    (order.serial ? '<br><span style="font-size:12px; color:#666;">' + escapeHtml(order.serial) + '</span>' : '') +
+                    (order.imageUrl ? '<br><img src="' + escapeHtml(order.imageUrl) + '" alt="PIN image" style="max-width:80px; max-height:60px; object-fit:contain; border:1px solid #ddd; border-radius:4px; margin-top:4px;">' : '') +
+                    ' <div class="jamb-assign-box" style="margin-top:6px;">' +
+                    '<button type="button" class="save-btn small" onclick="withButtonLoading(this, \'Sending...\', () => sendResultReceipt(\'' + escapeHtml(order.reference) + '\', true))">Send Receipt</button>' +
+                    deleteBtn + '</div>';
             } else {
-                actionHtml = escapeHtml(order.status) + ' ' + deleteButton;
+                actionHtml = escapeHtml(order.status) + ' ' + deleteBtn;
             }
         }
+        var statusText = order.status === 'paid'
+            ? (order.pin ? 'Completed' : 'Paid – awaiting ePIN')
+            : order.status;
+        var statusHtml = awaiting
+            ? '<span class="order-awaiting">' + escapeHtml(statusText) + '</span>'
+            : escapeHtml(statusText);
         row.innerHTML =
-            '<td>' + escapeHtml(String(order.createdAt || '').replace('T', ' ').slice(0, 16)) + '</td>' +
+            '<td>' + escapeHtml(formatAdminDateTime(order.createdAt)) + '</td>' +
             '<td>' + escapeHtml(order.reference) + '</td>' +
             '<td>' + escapeHtml(typeName) + '</td>' +
             '<td>' + escapeHtml(customer) + '</td>' +
             '<td>' + escapeHtml(order.profileCode || '') + '</td>' +
             '<td>₦' + Number((Number(order.amount) || 0) / 100).toLocaleString() + '</td>' +
-            '<td>' + escapeHtml(order.status) + '</td>' +
+            '<td>' + statusHtml + '</td>' +
             '<td>' + actionHtml + '</td>';
         body.appendChild(row);
     });
 }
 
-function renderJambEpin(jamb) {
+function renderJambEpin(jamb, alerts) {
     var data = jamb || { types: [], stock: [], orders: [] };
     var types = Array.isArray(data.types) ? data.types : [];
     var stock = Array.isArray(data.stock) ? data.stock : [];
     var orders = Array.isArray(data.orders) ? data.orders : [];
     renderJambPrices(types);
     renderJambInventory(stock, types);
+    renderJambAlerts(alerts || []);
     renderJambOrders(orders, types, stock);
 
     var select = $('jamb-inv-product');
@@ -904,30 +1221,225 @@ window.addJambEpinPins = async function () {
     if (!productId) {alert('Select a PIN type first.'); return;}
     if (!lines.trim()) {alert('Enter at least one PIN.'); return;}
     try {
-        var data = await api('/admin/result-pins', {
-            method: 'POST',
-            body: { action: 'addPins', productId: productId, lines: lines }
-        });
+        var body = { action: 'addPins', productId: productId, lines: lines };
+        var imageInput = $('jamb-inv-image-file');
+        var imageFile = imageInput && imageInput.files && imageInput.files[0];
+        if (imageFile) {
+            body.imageUrl = await uploadFileToR2(imageFile);
+        }
+        var data = await api('/admin/result-pins', { method: 'POST', body: body });
         var message = 'Added ' + data.added + ' PIN(s).';
         if (data.skipped) {message += ' Skipped ' + data.skipped + ' duplicate(s).';}
         $('jamb-inv-lines').value = '';
+        if (imageInput) {imageInput.value = '';}
         await loadResultData();
+        if (imageFile) {message += ' The batch image was attached to the new ePINs.';}
         setJambStatus(message, 'success');
     } catch (err) {
         setJambStatus(err.message || 'Could not add PINs.', 'error');
     }
 };
 
-window.assignJambOrderPin = async function (reference) {
-    var select = $('jamb-assign-' + reference);
+function findResultOrderMeta(orderOrRef) {
+    var ref = typeof orderOrRef === 'string' ? orderOrRef : (orderOrRef && orderOrRef.reference);
+    var order = typeof orderOrRef === 'string' ? null : orderOrRef;
+    var allOrders = [];
+    if (resultData) {
+        if (Array.isArray(resultData.orders)) {allOrders = allOrders.concat(resultData.orders);}
+        if (resultData.jamb && Array.isArray(resultData.jamb.orders)) {allOrders = allOrders.concat(resultData.jamb.orders);}
+    }
+    if (!order) {
+        order = allOrders.find(function (item) { return item.reference === ref; }) || null;
+    }
+    if (!order) {return null;}
+
+    var isJamb = /^JAM_/i.test(order.reference || '') || String(order.productId || '').indexOf('jamb-epin-') === 0;
+    var productName = order.productName || '';
+    var portalUrl = '';
+    var instructions = '';
+    var imageUrl = '';
+    if (isJamb && resultData && resultData.jamb && Array.isArray(resultData.jamb.types)) {
+        var type = resultData.jamb.types.find(function (item) { return item.productId === order.productId; });
+        if (type) {
+            productName = productName || type.name || type.typeName || '';
+            portalUrl = type.portalUrl || '';
+            instructions = type.instructions || '';
+            imageUrl = type.imageUrl || '';
+        }
+    } else if (resultData && Array.isArray(resultData.products)) {
+        var product = resultData.products.find(function (item) { return item.id === order.productId; });
+        if (product) {
+            productName = productName || product.name || '';
+            portalUrl = product.portalUrl || '';
+            instructions = product.instructions || '';
+            imageUrl = product.imageUrl || '';
+        }
+    }
+    return {
+        order: order,
+        isJambEpin: isJamb,
+        productName: productName || order.productId || 'Result PIN',
+        portalUrl: portalUrl,
+        instructions: instructions,
+        imageUrl: order.imageUrl || imageUrl
+    };
+}
+
+function buildAdminReceiptHtml(info, order) {
+    var isJamb = info.isJambEpin;
+    var label = isJamb ? 'JAMB ePIN' : (order.serial ? 'PIN and serial' : 'token');
+    var portalUrl = /^https?:\/\//i.test(String(info.portalUrl || '')) ? String(info.portalUrl) : '';
+    var rawImageUrl = String(info.imageUrl || '').trim();
+    var imageUrl = /^https?:\/\//i.test(rawImageUrl) ? rawImageUrl : '';
+    if (!imageUrl && /^\/?assets\//i.test(rawImageUrl)) {
+        imageUrl = window.location.origin + '/' + rawImageUrl.replace(/^\/+/, '');
+    }
+    var instructions = String(info.instructions || '').trim();
+    var downloadUrl = window.location.origin + '/api/result-pins/voucher?reference=' + encodeURIComponent(order.reference) +
+        '&token=' + encodeURIComponent(order.claimToken || '');
+    var amount = 'NGN ' + Number((Number(order.amount) || 0) / 100).toLocaleString();
+    var portalLabel = isJamb ? 'Open the JAMB e-Facility portal' : 'Check your result';
+
+    return [
+        '<div style="font-family:Arial,Helvetica,sans-serif;color:#222;line-height:1.5;">',
+        '<h2 style="color:#001f5b;margin:0 0 12px;">Success Academy</h2>',
+        '<p style="margin:0 0 12px;">Your ' + escapeHtml(label) + ' is below.</p>',
+        '<div style="padding:14px;border:1px solid #ddd;border-radius:6px;background:#f8f9fa;margin-bottom:12px;">',
+        '<div style="font-size:12px;color:#666;">' + escapeHtml(info.productName || label) + ' — ' + escapeHtml(label.toUpperCase()) + '</div>',
+        '<div style="font-size:20px;font-weight:bold;letter-spacing:2px;color:#001f5b;word-break:break-all;">' + escapeHtml(order.pin || '') + '</div>',
+        order.serial ? '<div style="margin-top:6px;">Serial: <strong>' + escapeHtml(order.serial) + '</strong></div>' : '',
+        '</div>',
+        imageUrl ? '<div style="margin:0 0 12px;"><img src="' + escapeHtml(imageUrl) + '" alt="' + escapeHtml(info.productName || 'Result PIN') + ' image" style="display:block;max-width:100%;height:auto;border:1px solid #ddd;border-radius:6px;"></div>' : '',
+        instructions ? '<div style="margin:0 0 12px;padding:12px;border:1px solid #ddd;border-radius:6px;background:#fff;"><div style="font-size:12px;color:#666;margin-bottom:4px;">HOW TO USE IT</div><div style="white-space:pre-wrap;">' + linkify(instructions) + '</div></div>' : '',
+        order.profileCode ? '<p style="margin:0 0 6px;">Profile Code: ' + escapeHtml(order.profileCode) + '</p>' : '',
+        '<p style="margin:0 0 6px;">Reference: ' + escapeHtml(order.reference || '') + '</p>',
+        '<p style="margin:0 0 6px;">Amount: ' + escapeHtml(amount) + '</p>',
+        '<p style="margin:0 0 12px;"><a href="' + escapeHtml(downloadUrl) + '">Download voucher</a></p>',
+        portalUrl ? '<p style="margin:0 0 12px;"><a href="' + escapeHtml(portalUrl) + '">' + escapeHtml(portalLabel) + '</a></p>' : '',
+        '<p style="margin:0;color:#666;font-size:12px;">Keep this email safe. One ' + escapeHtml(label) + ' is for one candidate.</p>',
+        '</div>'
+    ].join('');
+}
+
+async function sendResultReceipt(orderOrRef, notify) {
+    var info = findResultOrderMeta(orderOrRef);
+    var fail = function (message) {
+        var result = { ok: false, message: message };
+        if (notify) {alert(message);}
+        return result;
+    };
+    if (!info) {return fail('Order not found. Refresh and try again.');}
+    var order = info.order;
+    if (!order.pin) {return fail('No PIN has been assigned to this order yet.');}
+    if (!order.email) {return fail('No buyer email is saved for this order.');}
+    if (!emailjsConfig) {return fail('Email is not configured. The buyer can still see the PIN from Check Status.');}
+    if (!window.emailjs || typeof window.emailjs.send !== 'function') {
+        return fail('EmailJS could not load. Try again or share the PIN manually.');
+    }
+    try {
+        await window.emailjs.send(
+            emailjsConfig.serviceId,
+            emailjsConfig.templateId,
+            {
+                to_email: order.email,
+                html: buildAdminReceiptHtml(info, order)
+            },
+            {
+                publicKey: emailjsConfig.publicKey,
+                limitRate: { id: 'sa-result-receipt', throttle: 1000 }
+            }
+        );
+    } catch (err) {
+        return fail('Email failed: ' + String((err && (err.text || err.message)) || 'unknown error') + '. The buyer can still see the PIN from Check Status.');
+    }
+    try {
+        await api('/admin/result-pins', {
+            method: 'POST',
+            body: { action: 'markEmailed', reference: order.reference }
+        });
+        order.emailedAt = order.emailedAt || new Date().toISOString();
+    } catch (_err) {
+        // The receipt was sent; recording the outcome is best-effort.
+    }
+    var okResult = { ok: true, message: 'Receipt emailed to ' + order.email + '.' };
+    if (notify) {alert(okResult.message);}
+    return okResult;
+}
+
+window.assignResultOrderPin = async function (reference) {
+    var select = $('result-assign-' + reference);
     var pinId = select && select.value ? Number(select.value) : null;
+    if (!pinId) {
+        alert('Select an available stock PIN first.');
+        return;
+    }
     try {
         await api('/admin/result-pins', {
             method: 'POST',
             body: { action: 'assignPin', reference: reference, pinId: pinId }
         });
         await loadResultData();
-        setJambStatus('PIN assigned to order ' + reference + '.', 'success');
+        var sent = await sendResultReceipt(reference, false);
+        var message = 'PIN assigned to order ' + reference + '.';
+        if (sent.ok) {
+            message += ' Receipt emailed to buyer.';
+        } else {
+            message += ' ' + sent.message;
+        }
+        setResultSettingsStatus(message, 'success');
+    } catch (err) {
+        setResultSettingsStatus(err.message || 'Could not assign a PIN.', 'error');
+    }
+};
+
+window.assignJambOrderPin = async function (reference, manual) {
+    var body = { action: 'assignPin', reference: reference };
+    if (manual) {
+        var input = $('jamb-manual-' + reference);
+        var pin = input ? input.value.trim() : '';
+        if (!pin) {
+            setJambStatus('Enter the ePIN generated for this order first.', 'error');
+            if (input) {input.focus();}
+            return;
+        }
+        body.pin = pin;
+        var imageInput = $('jamb-manual-image-' + reference);
+        var imageFile = imageInput && imageInput.files && imageInput.files[0];
+        if (imageFile) {
+            try {
+                body.imageUrl = await uploadFileToR2(imageFile);
+            } catch (uploadErr) {
+                setJambStatus(uploadErr.message || 'Could not upload the PIN image.', 'error');
+                return;
+            }
+        }
+    } else {
+        var select = $('jamb-assign-' + reference);
+        var pinId = select && select.value ? Number(select.value) : null;
+        var order = null;
+        if (resultData && resultData.jamb && Array.isArray(resultData.jamb.orders)) {
+            order = resultData.jamb.orders.find(function (item) { return item.reference === reference; });
+        }
+        if (!pinId && order && order.status === 'paid') {
+            setJambStatus('Select an available stock PIN first.', 'error');
+            return;
+        }
+        body.pinId = pinId;
+    }
+    try {
+        await api('/admin/result-pins', {
+            method: 'POST',
+            body: body
+        });
+        await loadResultData();
+        var sent = await sendResultReceipt(reference, false);
+        var message = 'ePIN saved for order ' + reference + '. Buyer can now see it from Check Status.';
+        if (sent.ok) {
+            message += ' Receipt emailed to buyer.';
+        } else if (sent.message) {
+            message += ' ' + sent.message;
+        }
+        setJambStatus(message, 'success');
     } catch (err) {
         setJambStatus(err.message || 'Could not assign a PIN.', 'error');
     }
@@ -961,8 +1473,13 @@ async function loadResultData() {
     try {
         resultData = await api('/admin/result-pins');
         renderResultSettings(resultData.products);
+        renderResultInventory(resultData.stock || [], resultData.products || []);
+        renderResultAlerts(resultData.alerts || []);
         renderResultOrders(resultData.orders);
-        renderJambEpin(resultData.jamb);
+        renderJambEpin(resultData.jamb, resultData.alerts || []);
+        if (Array.isArray(resultData.alerts)) {
+            renderAdminAlertBanner(resultData.alerts);
+        }
 
         var select = $('result-stock-product');
         if (select) {
@@ -1003,15 +1520,36 @@ window.addResultPins = async function () {
     if (!productId) {return alert('Select a product first.');}
     if (!lines.trim()) {return alert('Enter at least one PIN or token.');}
     try {
+        var body = { action: 'addPins', productId: productId, lines: lines };
+        var imageInput = $('result-stock-image-file');
+        var imageFile = imageInput && imageInput.files && imageInput.files[0];
+        if (imageFile) {
+            body.imageUrl = await uploadFileToR2(imageFile);
+        }
         var data = await api('/admin/result-pins', {
             method: 'POST',
-            body: { action: 'addPins', productId: productId, lines: lines }
+            body: body
         });
         var message = 'Added ' + data.added + ' PIN(s).';
         if (data.skipped) {message += ' Skipped ' + data.skipped + ' duplicate(s).';}
+        if (imageFile) {message += ' The batch image was attached to the new PINs.';}
         $('result-stock-lines').value = '';
-        setText('result-add-status', message);
+        if (imageInput) {imageInput.value = '';}
         await loadResultData();
+        var fulfilled = Array.isArray(data.fulfilledOrders) ? data.fulfilledOrders : [];
+        if (fulfilled.length > 0) {
+            message += ' ' + fulfilled.length + ' waiting paid order' + (fulfilled.length === 1 ? '' : 's') + ' automatically assigned';
+            var emailed = 0;
+            var failed = 0;
+            for (var i = 0; i < fulfilled.length; i += 1) {
+                var sent = await sendResultReceipt(fulfilled[i].reference, false);
+                if (sent.ok) {emailed += 1;} else {failed += 1;}
+            }
+            if (emailed > 0) {message += '; ' + emailed + ' receipt(s) emailed';}
+            if (failed > 0) {message += '; ' + failed + ' receipt(s) not sent (use Send Receipt)';}
+            message += '.';
+        }
+        setText('result-add-status', message);
     } catch (err) {
         setText('result-add-status', err.message);
     }
@@ -1048,6 +1586,7 @@ window.checkPassword = async function () {
 };
 
 window.logout = async function () {
+    stopAdminAlertPolling();
     try {
         await api('/admin/logout', { method: 'POST' });
     } catch (_err) {
@@ -1078,6 +1617,7 @@ window.switchTab = async function (tabId, event) {
 async function initDashboard() {
     await loadEmailJSConfig();
     await initDashboardStats();
+    startAdminAlertPolling();
 
     var select = $('exam-select');
     select.innerHTML = '<option value="">-- Select Exam --</option>';

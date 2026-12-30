@@ -71,8 +71,10 @@ test('migrate() upgrades the legacy schema without losing existing data', async 
 
         const version = await adapter.query("SELECT value FROM meta WHERE key = 'schema_version'");
         assert.equal(version[0].value, String(SCHEMA_VERSION));
-        assert.equal(SCHEMA_VERSION, 10);
+        assert.equal(SCHEMA_VERSION, 11);
         assert.equal(await hasColumn(adapter, 'result_products', 'imageUrl'), true);
+        assert.equal(await hasColumn(adapter, 'result_pins', 'imageUrl'), true);
+        assert.equal(await hasColumn(adapter, 'result_orders', 'imageUrl'), true);
 
         const resultProducts = await adapter.query('SELECT * FROM result_products');
         assert.equal(resultProducts.length, 7);

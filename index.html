@@ -207,10 +207,11 @@
         <p id="result-status" role="status" aria-live="polite" style="text-align:center; color:#b42318; margin-top:15px;"></p>
 
         <div id="result-success" style="display:none; background:white; padding:25px; border-radius:10px; box-shadow:0 4px 15px rgba(0,0,0,0.1); margin-top:25px; text-align:center;">
-            <h3 style="color:green;">Payment Successful!</h3>
-            <p>Your <span id="result-credential-label">PIN</span>:</p>
+            <h3 id="result-success-title" style="color:green;">Payment Successful!</h3>
+            <p id="result-credential-intro">Your <span id="result-credential-label">PIN</span>:</p>
             <h1 id="result-pin" style="letter-spacing:4px; color:var(--primary-blue); word-break:break-all;"></h1>
             <p id="result-serial-line" style="display:none;">Serial: <strong id="result-serial"></strong></p>
+            <div id="result-awaiting-box" role="status" aria-live="polite" style="display:none; text-align:left; background:#fff8e1; border:1px solid #f0ad4e; padding:14px 16px; border-radius:8px; margin:12px 0; line-height:1.55;"></div>
             <p id="result-reference-line" style="font-size:12px; color:#888;"></p>
             <div id="result-image-wrap" style="display:none; margin:15px 0;">
                 <img id="result-image" alt="Result PIN image" style="max-width:100%; max-height:360px; border-radius:8px; border:1px solid #ddd;">
@@ -453,6 +454,6 @@
 
     <script async src="https://js.paystack.co/v2/inline.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/@emailjs/browser@5/dist/email.min.js"></script>
-    <script src="script.js?v=24"></script>
+    <script src="script.js?v=25"></script>
 </body>
 </html>

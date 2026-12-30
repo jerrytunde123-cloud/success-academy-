@@ -136,7 +136,28 @@
         .jamb-orders-table table { min-width: 1050px; }
         .jamb-inventory-table table { min-width: 600px; }
         .jamb-assign-box { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
-        .jamb-assign-box select { width: auto; min-width: 140px; margin: 0; padding: 6px; }
+        .jamb-assign-box select,
+        .jamb-assign-box input[type="text"] { width: auto; min-width: 140px; margin: 0; padding: 6px; }
+        .jamb-assign-box input[type="file"] { max-width: 190px; font-size: 12px; margin: 0; }
+        .pin-image-controls { display: flex; flex-direction: column; gap: 5px; align-items: flex-start; }
+        .pin-image-controls img { width: 72px; height: 54px; object-fit: contain; border: 1px solid #ddd; border-radius: 4px; background: #fff; }
+        .pin-image-controls input[type="file"] { max-width: 185px; font-size: 12px; margin: 0; }
+        .admin-alert-banner {
+            background: #fff8e1; border: 1px solid #f0ad4e; border-left: 5px solid #e67e22;
+            border-radius: 8px; padding: 14px 16px; margin: 0 0 20px; font-size: 14px; line-height: 1.5;
+        }
+        .admin-alert-banner h4 { margin: 0 0 6px; color: #9a6700; }
+        .admin-alert-banner ul { margin: 8px 0; padding-left: 20px; }
+        .admin-alert-banner li { margin-bottom: 4px; }
+        .admin-alert-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+        .fulfillment-alert-box {
+            background: #fff8e1; border: 1px solid #f0ad4e; border-radius: 8px;
+            padding: 14px 16px; margin: 0 0 20px; font-size: 14px; line-height: 1.5;
+        }
+        .fulfillment-alert-box h4 { margin: 0 0 6px; color: #9a6700; }
+        .fulfillment-alert-box ul { margin: 8px 0 0; padding-left: 20px; }
+        .fulfillment-alert-box li { margin-bottom: 5px; }
+        .order-awaiting { color: #9a6700; font-weight: bold; }
 
         @media (max-width: 700px) {
             .jamb-price-row > label:first-child { width: 100%; }
@@ -168,6 +189,8 @@
             <h1>Admin Dashboard</h1>
             <button onclick="withButtonLoading(this, 'Logging out...', logout)" style="background:#ff4444; color:white; padding:10px; border-radius:5px; border:none; cursor:pointer;">Log Out</button>
         </div>
+
+        <div id="admin-alert-banner" class="admin-alert-banner" style="display:none;" role="alert" aria-live="polite"></div>
 
         <div class="stats-grid">
             <div class="stat-box"><h2 id="stat-today">0</h2><p>Visitors Today</p></div>
@@ -258,8 +281,8 @@
             <h3>Result PINs</h3>
 
             <div style="background:#f8f9fa; padding:15px; border-radius:8px; margin-bottom:20px;">
-                <h4 style="margin-top:0;">Prices &amp; PIN Images</h4>
-                <p style="font-size:12px; color:#666; margin:0 0 12px;">Upload an optional PIN image buyers will see together with their PIN after purchase and in their receipt email.</p>
+                <h4 style="margin-top:0;">Prices &amp; Default PIN Images</h4>
+                <p style="font-size:12px; color:#666; margin:0 0 12px;">Set prices and an optional default image. You can also upload a separate image for each PIN under Current Inventory below; a PIN's own image takes priority over this default.</p>
                 <div id="result-products-form"></div>
                 <button class="save-btn" onclick="withButtonLoading(this, 'Saving...', saveResultProducts)">Save Prices</button>
                 <p id="result-settings-status" class="status-msg" role="status" aria-live="polite"></p>
@@ -271,20 +294,35 @@
                     <select id="result-stock-product" style="width:auto; min-width:220px;"></select>
                 </div>
                 <textarea id="result-stock-lines" rows="5" placeholder="WAEC: PIN, SERIAL per line&#10;NECO: 12-digit token per line"></textarea>
+                <label for="result-stock-image-file" style="display:block; margin:10px 0 4px; font-size:13px; color:#555;">Optional image for the PINs in this batch</label>
+                <input type="file" id="result-stock-image-file" accept="image/*" style="width:auto; max-width:100%;">
+                <p style="font-size:12px; color:#666; margin:4px 0 10px;">You can also give each PIN a separate image from Current Inventory below; a PIN's own image overrides this batch image.</p>
                 <button class="save-btn" onclick="withButtonLoading(this, 'Adding...', addResultPins)">Add PINs</button>
                 <p id="result-add-status" role="status" style="color:#b42318;"></p>
             </div>
 
+            <div style="background:#f8f9fa; padding:15px; border-radius:8px; margin-bottom:20px;">
+                <h4 style="margin-top:0;">Current Inventory</h4>
+                <p style="font-size:12px; color:#666; margin:0 0 10px;">Each uploaded PIN can have its own optional image. Upload, replace or remove an image per PIN; buyers receive that PIN's image on screen and in the receipt email.</p>
+                <p id="result-inventory-status" class="status-msg" role="status" aria-live="polite"></p>
+                <div class="table-wrap"><table>
+                    <thead><tr><th>PIN</th><th>Product</th><th>Status</th><th>PIN Image</th><th>Action</th></tr></thead>
+                    <tbody id="result-inventory-body"></tbody>
+                </table></div>
+            </div>
+
+            <div id="result-alert-list"></div>
+
             <h3>Recent Orders</h3>
             <div class="table-wrap"><table>
-                <thead><tr><th>Date</th><th>Reference</th><th>Product</th><th>Amount</th><th>Status</th><th>Email</th><th></th></tr></thead>
+                <thead><tr><th>Date</th><th>Reference</th><th>Product</th><th>Amount</th><th>Status</th><th>Email</th><th>PIN</th><th>Action</th></tr></thead>
                 <tbody id="result-orders-body"></tbody>
             </table></div>
         </div>
 
         <div id="tab-jamb-epin" class="section">
             <h3>JAMB UTME/DE ePIN Portal</h3>
-            <p style="font-size:13px; color:#666;">Control the JAMB ePIN portal from here: set prices and optional PIN images for each type, upload PIN stock, and manage customer orders. Paystack payments reserve and assign a PIN automatically; pending orders can also be completed manually below.</p>
+            <p style="font-size:13px; color:#666;">Control the JAMB ePIN portal from here: set prices and optional default PIN images for each type, upload optional stock with a separate image per ePIN, and manage customer orders. After a customer pays, the order stays paid and waiting below: generate the buyer's ePIN using their Profile Code, save it against their order (with an optional image), and the buyer can retrieve it any time from Check Status using their Order ID or Profile Code.</p>
             <p id="jamb-status" class="status-msg" role="status" aria-live="polite"></p>
 
             <div class="upload-box">
@@ -299,13 +337,20 @@
                 <select id="jamb-inv-product"></select>
                 <label for="jamb-inv-lines">Paste PINs (One per line)</label>
                 <textarea id="jamb-inv-lines" rows="4" placeholder="JAM-DE-001&#10;JAM-DE-002"></textarea>
+                <label for="jamb-inv-image-file" style="display:block; margin:10px 0 4px; font-size:13px; color:#555;">Optional image for the ePINs in this batch</label>
+                <input type="file" id="jamb-inv-image-file" accept="image/*" style="width:auto; max-width:100%;">
+                <p style="font-size:12px; color:#666; margin:4px 0 10px;">You can also give each ePIN a separate image from Current Inventory below.</p>
                 <button class="save-btn" onclick="withButtonLoading(this, 'Adding...', addJambEpinPins)">Upload PINs</button>
                 <h4 style="margin-top:18px;">Current Inventory</h4>
+                <p style="font-size:12px; color:#666; margin:0 0 10px;">Each uploaded ePIN can have its own optional image. Upload, replace or remove an image per PIN below.</p>
+                <p id="jamb-inventory-status" class="status-msg" role="status" aria-live="polite"></p>
                 <div class="table-wrap jamb-inventory-table"><table>
-                    <thead><tr><th>PIN</th><th>Type</th><th>Status</th><th>Action</th></tr></thead>
+                    <thead><tr><th>PIN</th><th>Type</th><th>Status</th><th>PIN Image</th><th>Action</th></tr></thead>
                     <tbody id="jamb-inventory-body"></tbody>
                 </table></div>
             </div>
+
+            <div id="jamb-alert-list"></div>
 
             <div class="upload-box">
                 <h4 style="margin-top:0;">Customer Orders</h4>
@@ -395,6 +440,6 @@
     </div>
 
     <script src="https://cdn.jsdelivr.net/npm/@emailjs/browser@5/dist/email.min.js"></script>
-    <script src="admin.js?v=5"></script>
+    <script src="admin.js?v=7"></script>
 </body>
 </html>

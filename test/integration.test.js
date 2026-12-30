@@ -1264,7 +1264,7 @@ test('JAMB UTME/DE ePIN portal, checkout, status lookup and admin controls work 
         assert.equal(order.productId, 'jamb-epin-de');
     });
 
-    await t.test('status lookup by profile code shows pending and then the paid PIN', async function () {
+    await t.test('paid JAMB order awaits manual ePIN and admin fulfils it by Profile Code', async function () {
         const pending = await call(jambStatusApi, postOptions({
             identifier: profileCode
         }, { 'x-forwarded-for': '10.12.0.5' }));
@@ -1279,34 +1279,116 @@ test('JAMB UTME/DE ePIN portal, checkout, status lookup and admin controls work 
             deviceId: deviceId
         }, { 'x-forwarded-for': '10.12.0.6' }));
         assert.equal(claimed.statusCode, 200);
-        assert.equal(claimed.body.pin, 'JAM-DE-001');
+        assert.equal(claimed.body.pin, '');
+        assert.equal(claimed.body.awaitingPin, true);
         assert.equal(claimed.body.isJambEpin, true);
         assert.equal(claimed.body.jambTypeKey, 'de');
         assert.equal(claimed.body.portal, 'jamb');
         assert.equal(claimed.body.phone, '08012345678');
         assert.equal(claimed.body.profileCode, profileCode);
 
+        const awaitingOrder = await db.queryOne('SELECT * FROM result_orders WHERE reference = ?', [reference]);
+        assert.equal(awaitingOrder.status, 'paid');
+        assert.equal(awaitingOrder.pin, '');
+        assert.equal(awaitingOrder.pinId, null);
+        const reserved = await db.queryOne('SELECT * FROM result_pins WHERE orderRef = ?', [reference]);
+        assert.equal(reserved, null);
+
         const paid = await call(jambStatusApi, postOptions({
             identifier: reference
         }, { 'x-forwarded-for': '10.12.0.7' }));
         assert.equal(paid.statusCode, 200);
         assert.equal(paid.body.order.status, 'paid');
-        assert.equal(paid.body.order.pin, 'JAM-DE-001');
+        assert.equal(paid.body.order.awaitingPin, true);
+        assert.equal(paid.body.order.profileCode, profileCode);
+        assert.equal(Object.prototype.hasOwnProperty.call(paid.body.order, 'pin'), false);
+
+        const alerts = await call(adminResultPinsApi, {
+            url: '/api/admin/result-pins?alerts=1',
+            headers: { cookie: adminCookie }
+        });
+        assert.equal(alerts.statusCode, 200);
+        assert.equal(alerts.body.counts.jamb >= 1, true);
+        const alert = alerts.body.alerts.find(function (order) { return order.reference === reference; });
+        assert.ok(alert);
+        assert.equal(alert.isJamb, true);
+        assert.equal(alert.profileCode, profileCode);
+
+        const assign = await call(adminResultPinsApi, postOptions({
+            action: 'assignPin',
+            reference: reference,
+            pin: 'jam-de-001'
+        }, { cookie: adminCookie }));
+        assert.equal(assign.statusCode, 200);
+        assert.equal(assign.body.order.status, 'paid');
+        assert.equal(assign.body.order.pin, 'JAM-DE-001');
+        const stock = await db.queryOne('SELECT * FROM result_pins WHERE pin = ?', ['JAM-DE-001']);
+        assert.equal(stock.status, 'sold');
+        assert.equal(stock.orderRef, reference);
+
+        const paidWithPin = await call(jambStatusApi, postOptions({
+            identifier: profileCode
+        }, { 'x-forwarded-for': '10.12.0.8' }));
+        assert.equal(paidWithPin.statusCode, 200);
+        assert.equal(paidWithPin.body.order.status, 'paid');
+        assert.equal(paidWithPin.body.order.awaitingPin, false);
+        assert.equal(paidWithPin.body.order.pin, 'JAM-DE-001');
+
+        const afterAssign = await call(adminResultPinsApi, {
+            url: '/api/admin/result-pins?alerts=1',
+            headers: { cookie: adminCookie }
+        });
+        assert.equal(afterAssign.body.alerts.some(function (order) { return order.reference === reference; }), false);
 
         const missing = await call(jambStatusApi, postOptions({
             identifier: 'UNKNOWN-CODE'
-        }, { 'x-forwarded-for': '10.12.0.8' }));
+        }, { 'x-forwarded-for': '10.12.0.9' }));
         assert.equal(missing.statusCode, 404);
     });
 
-    await t.test('admin can complete a pending JAMB order manually and edit JAMB prices', async function () {
-        const second = await call(resultCheckoutApi, postOptions({
+    await t.test('admin can enter a generated ePIN, complete a pending JAMB order and edit prices', async function () {
+        const manual = await call(resultCheckoutApi, postOptions({
             productId: 'jamb-epin-de',
             email: 'manual@example.com',
             phone: '08098765432',
             profileCode: '5500999888777',
             deviceId: 'DEV-JAMBEPIN2'
-        }, { 'x-forwarded-for': '10.12.0.9' }));
+        }, { 'x-forwarded-for': '10.12.0.10' }));
+        assert.equal(manual.statusCode, 200);
+        const manualRef = manual.body.reference;
+        const manualClaim = await call(resultClaimApi, postOptions({
+            reference: manualRef,
+            deviceId: 'DEV-JAMBEPIN2'
+        }, { 'x-forwarded-for': '10.12.0.11' }));
+        assert.equal(manualClaim.statusCode, 200);
+        assert.equal(manualClaim.body.awaitingPin, true);
+
+        const manualImage = 'https://cdn.example.com/uploads/2026-12-30/jamb-manual-pin.png';
+        const manualAssign = await call(adminResultPinsApi, postOptions({
+            action: 'assignPin',
+            reference: manualRef,
+            pin: 'JAM-GENERATED-777',
+            imageUrl: manualImage
+        }, { cookie: adminCookie }));
+        assert.equal(manualAssign.statusCode, 200);
+        assert.equal(manualAssign.body.order.pin, 'JAM-GENERATED-777');
+        assert.equal(manualAssign.body.order.pinId, null);
+        assert.equal(manualAssign.body.order.imageUrl, manualImage);
+
+        const manualStatus = await call(jambStatusApi, postOptions({
+            identifier: manualRef
+        }, { 'x-forwarded-for': '10.12.0.13' }));
+        assert.equal(manualStatus.statusCode, 200);
+        assert.equal(manualStatus.body.order.pin, 'JAM-GENERATED-777');
+        assert.equal(manualStatus.body.order.imageUrl, manualImage);
+
+        const second = await call(resultCheckoutApi, postOptions({
+            productId: 'jamb-epin-de',
+            email: 'prepaid@example.com',
+            phone: '08098765433',
+            profileCode: '5500999888778',
+            deviceId: 'DEV-JAMBEPIN3'
+        }, { 'x-forwarded-for': '10.12.0.12' }));
         assert.equal(second.statusCode, 200);
         const secondRef = second.body.reference;
 
@@ -1342,5 +1424,267 @@ test('JAMB UTME/DE ePIN portal, checkout, status lookup and admin controls work 
         });
         assert.equal(admin.body.jamb.orders.length >= 2, true);
         assert.equal(admin.body.orders.some(function (order) { return order.productId.indexOf('jamb-epin') === 0; }), false);
+    });
+});
+
+test('out-of-stock result PIN payment notifies admin and is fulfilled automatically when stock is added', async function (t) {
+    await ensureSchema();
+    verifyAmount = 240000;
+    let adminCookie = '';
+    let reference = '';
+    const deviceId = 'DEV-NECO-WAIT-1';
+
+    await t.test('admin login and draining NECO stock', async function () {
+        const login = await call(adminLoginApi, postOptions(
+            { password: 'test-admin-password' },
+            { 'x-forwarded-for': '10.13.0.1' }
+        ));
+        assert.equal(login.statusCode, 200);
+        adminCookie = extractCookie(login);
+
+        for (let i = 1; i <= 2; i += 1) {
+            const checkout = await call(resultCheckoutApi, postOptions({
+                productId: 'neco',
+                email: 'neco' + i + '@example.com',
+                deviceId: 'DEV-NECO-DRAIN-' + i
+            }, { 'x-forwarded-for': '10.13.0.' + (i + 1) }));
+            assert.equal(checkout.statusCode, 200);
+            const claim = await call(resultClaimApi, postOptions({
+                reference: checkout.body.reference,
+                deviceId: 'DEV-NECO-DRAIN-' + i
+            }, { 'x-forwarded-for': '10.13.0.' + (i + 10) }));
+            assert.equal(claim.statusCode, 200);
+            assert.match(claim.body.pin, /^[0-9]{12}$/);
+        }
+        const remaining = await db.queryOne("SELECT COUNT(*) AS count FROM result_pins WHERE productId = 'neco' AND status = 'available'");
+        assert.equal(Number(remaining.count), 0);
+    });
+
+    await t.test('checkout and claim still succeed while out of stock', async function () {
+        const checkout = await call(resultCheckoutApi, postOptions({
+            productId: 'neco',
+            email: 'waiting@example.com',
+            deviceId: deviceId
+        }, { 'x-forwarded-for': '10.13.0.20' }));
+        assert.equal(checkout.statusCode, 200);
+        assert.match(checkout.body.reference, /^RES_[A-F0-9]{16}$/);
+        reference = checkout.body.reference;
+
+        const pending = await db.queryOne('SELECT * FROM result_orders WHERE reference = ?', [reference]);
+        assert.equal(pending.status, 'pending');
+        assert.equal(pending.pinId, null);
+        assert.equal(pending.pin, '');
+
+        const claim = await call(resultClaimApi, postOptions({
+            reference: reference,
+            deviceId: deviceId
+        }, { 'x-forwarded-for': '10.13.0.21' }));
+        assert.equal(claim.statusCode, 200);
+        assert.equal(claim.body.awaitingPin, true);
+        assert.equal(claim.body.pin, '');
+        assert.equal(claim.body.portal, 'results');
+
+        const pendingVoucher = await call(resultVoucherApi, {
+            url: '/api/result-pins/voucher?reference=' + reference + '&token=' + claim.body.claimToken
+        });
+        assert.equal(pendingVoucher.statusCode, 409);
+
+        const repeat = await call(resultClaimApi, postOptions({
+            reference: reference,
+            deviceId: deviceId
+        }, { 'x-forwarded-for': '10.13.0.22' }));
+        assert.equal(repeat.statusCode, 200);
+        assert.equal(repeat.body.awaitingPin, true);
+        assert.equal(repeat.body.pin, '');
+    });
+
+    await t.test('admin alerts include the paid out-of-stock order and restocking fulfils it', async function () {
+        const alerts = await call(adminResultPinsApi, {
+            url: '/api/admin/result-pins?alerts=1',
+            headers: { cookie: adminCookie }
+        });
+        assert.equal(alerts.statusCode, 200);
+        assert.equal(alerts.body.counts.results >= 1, true);
+        const alert = alerts.body.alerts.find(function (order) { return order.reference === reference; });
+        assert.ok(alert);
+        assert.equal(alert.isJamb, false);
+        assert.equal(alert.productId, 'neco');
+
+        const restock = await call(adminResultPinsApi, postOptions({
+            action: 'addPins',
+            productId: 'neco',
+            lines: '000000000099'
+        }, { cookie: adminCookie }));
+        assert.equal(restock.statusCode, 200);
+        assert.equal(restock.body.added, 1);
+        assert.equal(restock.body.fulfilledOrders.length, 1);
+        assert.equal(restock.body.fulfilledOrders[0].reference, reference);
+        assert.equal(restock.body.fulfilledOrders[0].pin, '000000000099');
+
+        const claimed = await call(resultClaimApi, postOptions({
+            reference: reference,
+            deviceId: deviceId
+        }, { 'x-forwarded-for': '10.13.0.23' }));
+        assert.equal(claimed.statusCode, 200);
+        assert.equal(claimed.body.awaitingPin, false);
+        assert.equal(claimed.body.pin, '000000000099');
+
+        const sold = await db.queryOne('SELECT * FROM result_pins WHERE pin = ?', ['000000000099']);
+        assert.equal(sold.status, 'sold');
+        assert.equal(sold.orderRef, reference);
+
+        const emailed = await call(adminResultPinsApi, postOptions({
+            action: 'markEmailed',
+            reference: reference
+        }, { cookie: adminCookie }));
+        assert.equal(emailed.statusCode, 200);
+        assert.notEqual(emailed.body.order.emailedAt, null);
+
+        const after = await call(adminResultPinsApi, {
+            url: '/api/admin/result-pins?alerts=1',
+            headers: { cookie: adminCookie }
+        });
+        assert.equal(after.body.alerts.some(function (order) { return order.reference === reference; }), false);
+    });
+});
+
+
+test('each result PIN can carry its own image that follows the buyer', async function (t) {
+    await ensureSchema();
+    let adminCookie = '';
+    let product = null;
+    let pinId = 0;
+    const pin = '333333333333';
+    const deviceId = 'DEV-PIN-IMG-1';
+
+    await t.test('admin can upload a PIN with an image and reject unsafe image URLs', async function () {
+        const login = await call(adminLoginApi, postOptions(
+            { password: 'test-admin-password' },
+            { 'x-forwarded-for': '10.14.0.1' }
+        ));
+        assert.equal(login.statusCode, 200);
+        adminCookie = extractCookie(login);
+
+        const before = await call(adminResultPinsApi, {
+            url: '/api/admin/result-pins',
+            headers: { cookie: adminCookie }
+        });
+        product = before.body.products.find(function (item) { return item.id === 'neco'; });
+        assert.ok(product);
+
+        const unsafe = await call(adminResultPinsApi, postOptions({
+            action: 'addPins',
+            productId: 'neco',
+            lines: '444444444444',
+            imageUrl: 'javascript:alert(1)'
+        }, { cookie: adminCookie }));
+        assert.equal(unsafe.statusCode, 400);
+
+        const pinImage = 'https://cdn.example.com/uploads/2026-12-30/neco-pin-333.png';
+        const add = await call(adminResultPinsApi, postOptions({
+            action: 'addPins',
+            productId: 'neco',
+            lines: pin,
+            imageUrl: pinImage
+        }, { cookie: adminCookie }));
+        assert.equal(add.statusCode, 200);
+        assert.equal(add.body.added, 1);
+
+        const admin = await call(adminResultPinsApi, {
+            url: '/api/admin/result-pins',
+            headers: { cookie: adminCookie }
+        });
+        const stock = admin.body.stock.find(function (item) { return item.pin === pin; });
+        assert.ok(stock);
+        assert.equal(stock.imageUrl, pinImage);
+        pinId = Number(stock.id);
+    });
+
+    await t.test('the buyer receives the PIN image before the product default', async function () {
+        const productDefault = 'https://cdn.example.com/uploads/2026-12-30/neco-default.png';
+        const save = await call(adminResultPinsApi, postOptions({
+            action: 'saveProducts',
+            products: [{
+                id: product.id,
+                price: product.price,
+                cost: product.cost,
+                portalUrl: product.portalUrl,
+                instructions: product.instructions,
+                imageUrl: productDefault,
+                active: true
+            }]
+        }, { cookie: adminCookie }));
+        assert.equal(save.statusCode, 200);
+
+        verifyAmount = 240000;
+        const checkout = await call(resultCheckoutApi, postOptions({
+            productId: 'neco',
+            email: 'pinimage@example.com',
+            deviceId: deviceId
+        }, { 'x-forwarded-for': '10.14.0.2' }));
+        assert.equal(checkout.statusCode, 200);
+        assert.equal(checkout.body.reference.length > 0, true);
+
+        const claim = await call(resultClaimApi, postOptions({
+            reference: checkout.body.reference,
+            deviceId: deviceId
+        }, { 'x-forwarded-for': '10.14.0.3' }));
+        assert.equal(claim.statusCode, 200);
+        assert.equal(claim.body.pin, pin);
+        assert.equal(claim.body.imageUrl, 'https://cdn.example.com/uploads/2026-12-30/neco-pin-333.png');
+
+        const changed = 'https://cdn.example.com/uploads/2026-12-30/neco-pin-333-updated.png';
+        const update = await call(adminResultPinsApi, postOptions({
+            action: 'updatePinImage',
+            id: pinId,
+            imageUrl: changed
+        }, { cookie: adminCookie }));
+        assert.equal(update.statusCode, 200);
+        assert.equal(update.body.pin.imageUrl, changed);
+
+        const claimUpdated = await call(resultClaimApi, postOptions({
+            reference: checkout.body.reference,
+            deviceId: deviceId
+        }, { 'x-forwarded-for': '10.14.0.4' }));
+        assert.equal(claimUpdated.statusCode, 200);
+        assert.equal(claimUpdated.body.imageUrl, changed);
+
+        const order = await db.queryOne('SELECT imageUrl FROM result_orders WHERE reference = ?', [checkout.body.reference]);
+        assert.equal(order.imageUrl, changed);
+
+        const badUpdate = await call(adminResultPinsApi, postOptions({
+            action: 'updatePinImage',
+            id: pinId,
+            imageUrl: 'data:image/png;base64,abc'
+        }, { cookie: adminCookie }));
+        assert.equal(badUpdate.statusCode, 400);
+
+        const cleared = await call(adminResultPinsApi, postOptions({
+            action: 'updatePinImage',
+            id: pinId,
+            imageUrl: ''
+        }, { cookie: adminCookie }));
+        assert.equal(cleared.statusCode, 200);
+        assert.equal(cleared.body.pin.imageUrl, '');
+
+        const claimFallback = await call(resultClaimApi, postOptions({
+            reference: checkout.body.reference,
+            deviceId: deviceId
+        }, { 'x-forwarded-for': '10.14.0.5' }));
+        assert.equal(claimFallback.statusCode, 200);
+        assert.equal(claimFallback.body.imageUrl, productDefault);
+
+        await call(adminResultPinsApi, postOptions({
+            action: 'saveProducts',
+            products: [{
+                id: product.id,
+                price: product.price,
+                cost: product.cost,
+                portalUrl: product.portalUrl,
+                instructions: product.instructions,
+                imageUrl: '',
+                active: true
+            }]
+        }, { cookie: adminCookie }));
     });
 });
