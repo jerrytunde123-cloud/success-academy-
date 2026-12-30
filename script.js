@@ -13,6 +13,8 @@ var selectedTutorialExam = null;
 var resultProducts = [];
 var resultEmailConfig = null;
 var currentResultDelivery = null;
+var currentJambDelivery = null;
+var jambConfig = null;
 
 const FALLBACK_PAYSTACK_PUBLIC_KEY = 'pk_live_456f9eef46c22ffa9c1f16d000f008926ca5c043';
 const PLACEHOLDER_SELECT = 'https://placehold.co/300x150/001f5b/ffffff?text=Select+a+Subject';
@@ -25,6 +27,7 @@ const PAGE_ROUTES = {
     updates: '/updates',
     tutorials: '/tutorials',
     results: '/result-pins',
+    'jamb-epin': '/jamb-epin',
     packages: '/packages',
     history: '/my-pins',
     verify: '/view-content',
@@ -36,6 +39,7 @@ const ROUTE_PAGES = {
     '/updates': 'updates',
     '/tutorials': 'tutorials',
     '/result-pins': 'results',
+    '/jamb-epin': 'jamb-epin',
     '/packages': 'packages',
     '/my-pins': 'history',
     '/view-content': 'verify',
@@ -354,10 +358,65 @@ async function copyToClipboard(text) {
     }
 }
 
+// Turn URLs, www addresses, bare domains and email addresses inside plain
+// text into safe, clickable links. The input is escaped first, so any HTML
+// in the source text is always shown literally.
 function linkify(value) {
-    return escapeHtml(value).replace(/(https?:\/\/[^\s<]+)/g, function (url) {
-        return '<a href="' + url + '" target="_blank" rel="noopener noreferrer" style="color:#0088cc; text-decoration:underline; word-break:break-all;">' + url + '</a>';
-    });
+    var source = String(value === undefined || value === null ? '' : value);
+    var pattern = /((?:https?:\/\/|www\.)[^\s<>"']+|(?:[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)|(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.)+(?:com|ng|org|net|edu|gov|mil|int|io|co|me|ly|gg|ai|app|dev|info|biz|xyz|site|online|store|shop|pro|tv|club|africa|tech|link|live|news|blog|cloud|page|website|space|world|today|life|academy|school|name|mobi|travel|email)(?::\d+)?(?:\/[^\s<>"']*)?)/gi;
+    var output = '';
+    var lastIndex = 0;
+    var match;
+
+    function trimUrl(raw) {
+        var trimmed = raw;
+        while (trimmed.length > 0) {
+            var lastChar = trimmed.charAt(trimmed.length - 1);
+            if (/[.,;:!?\]}]/.test(lastChar)) {
+                trimmed = trimmed.slice(0, -1);
+                continue;
+            }
+            if (lastChar === ')') {
+                var opens = (trimmed.match(/\(/g) || []).length;
+                var closes = (trimmed.match(/\)/g) || []).length;
+                if (closes > opens) {
+                    trimmed = trimmed.slice(0, -1);
+                    continue;
+                }
+            }
+            break;
+        }
+        return trimmed;
+    }
+
+    while ((match = pattern.exec(source)) !== null) {
+        var raw = match[0];
+        var start = match.index;
+        var trimmed = trimUrl(raw);
+        if (!trimmed) {
+            continue;
+        }
+        var previousChar = start > 0 ? source.charAt(start - 1) : '';
+        var isEmail = trimmed.indexOf('@') !== -1 && !/^(?:https?:\/\/|www\.)/i.test(trimmed);
+        if (!isEmail && previousChar === '@') {
+            continue;
+        }
+
+        output += escapeHtml(source.slice(lastIndex, start));
+        var href = trimmed;
+        if (isEmail) {
+            href = 'mailto:' + trimmed;
+        } else if (!/^https?:\/\//i.test(href)) {
+            href = 'https://' + href;
+        }
+        output += '<a class="auto-link" href="' + escapeHtml(href) + '" target="_blank" rel="noopener noreferrer">' + escapeHtml(trimmed) + '</a>';
+        lastIndex = start + trimmed.length;
+        if (lastIndex < pattern.lastIndex) {
+            pattern.lastIndex = lastIndex;
+        }
+    }
+
+    return output + escapeHtml(source.slice(lastIndex));
 }
 
 function fetchNews() {
@@ -383,7 +442,7 @@ function fetchNews() {
                 var date = item.date ? new Date(item.date).toLocaleDateString() : '';
                 var content = typeof item.content === 'string' ? item.content : '';
                 var linkedContent = linkify(content);
-                var shortContent = escapeHtml(content.substring(0, 80)) + (content.length > 80 ? '...' : '');
+                var shortContent = linkify(content.substring(0, 80)) + (content.length > 80 ? '...' : '');
                 var imagesHtml = '';
                 if (Array.isArray(item.images) && item.images.length > 0) {
                     imagesHtml = '<div style="display:flex; flex-wrap:wrap; gap:10px; margin:15px 0;">';
@@ -460,6 +519,7 @@ function showPage(pageId, options) {
     if (pageId === 'history') {loadMyPinHistory();}
     if (pageId === 'tutorials') {openTutorialsPage();} // Load tutorials
     if (pageId === 'results') {loadResultProducts(options.resultProduct);}
+    if (pageId === 'jamb-epin') {loadJambEpin();}
     if (pageId === 'novels') {loadJambNovels();}
     if (pageId === 'novel-study') {loadNovelStudy();}
 
@@ -633,7 +693,7 @@ function renderJambNovels(materials) {
         var desc = document.createElement('p');
         desc.style.cssText = 'font-size:13px; color:#444; margin:0 0 12px; line-height:1.4;';
         var preview = material.preview || material.description || '';
-        desc.textContent = preview.length > 140 ? preview.slice(0, 137) + '...' : preview;
+        desc.innerHTML = linkify(preview.length > 140 ? preview.slice(0, 137) + '...' : preview);
 
         card.appendChild(img);
         card.appendChild(title);
@@ -1048,7 +1108,7 @@ function renderTutorialGrid() {
 function showTutorialDetails(exam) {
     selectedTutorialExam = exam;
     document.getElementById('tut-exam-name').innerText = exam.name + ' Tutorials & Classes';
-    document.getElementById('tut-benefits').innerText = exam.tutorialBenefits || 'No details provided.';
+    document.getElementById('tut-benefits').innerHTML = linkify(exam.tutorialBenefits || 'No details provided.');
     document.getElementById('tut-price').innerText = exam.tutorialPrice;
     document.getElementById('tutorial-details').style.display = 'block';
     document.getElementById('tutorial-checkout-form').style.display = 'block';
@@ -1413,24 +1473,35 @@ function resultVoucherUrl(data) {
 // The receipt template uses {{{html}}}, so EmailJS inserts this body as raw
 // HTML. Every dynamic value is escaped here before it reaches the template.
 function buildResultEmailHtml(data) {
-    var label = data.serial ? 'PIN and serial' : 'token';
+    var isJamb = Boolean(data.isJambEpin);
+    var label = isJamb ? 'JAMB ePIN' : (data.serial ? 'PIN and serial' : 'token');
     var portalUrl = /^https?:\/\//i.test(String(data.portalUrl || '')) ? String(data.portalUrl) : '';
+    var rawImageUrl = String(data.imageUrl || '').trim();
+    var imageUrl = /^https?:\/\//i.test(rawImageUrl) ? rawImageUrl : '';
+    if (!imageUrl && /^\/?assets\//i.test(rawImageUrl)) {
+        imageUrl = window.location.origin + '/' + rawImageUrl.replace(/^\/+/, '');
+    }
+    var instructions = String(data.instructions || '').trim();
     var downloadUrl = window.location.origin + resultVoucherUrl(data);
     var amount = 'NGN ' + Number(data.amount || 0).toLocaleString();
+    var portalLabel = isJamb ? 'Open the JAMB e-Facility portal' : 'Check your result';
 
     return [
         '<div style="font-family:Arial,Helvetica,sans-serif;color:#222;line-height:1.5;">',
         '<h2 style="color:#001f5b;margin:0 0 12px;">Success Academy</h2>',
         '<p style="margin:0 0 12px;">Your ' + escapeHtml(label) + ' is below.</p>',
         '<div style="padding:14px;border:1px solid #ddd;border-radius:6px;background:#f8f9fa;margin-bottom:12px;">',
-        '<div style="font-size:12px;color:#666;">' + escapeHtml(label.toUpperCase()) + '</div>',
+        '<div style="font-size:12px;color:#666;">' + escapeHtml(data.productName || label) + ' — ' + escapeHtml(label.toUpperCase()) + '</div>',
         '<div style="font-size:20px;font-weight:bold;letter-spacing:2px;color:#001f5b;word-break:break-all;">' + escapeHtml(data.pin || '') + '</div>',
         data.serial ? '<div style="margin-top:6px;">Serial: <strong>' + escapeHtml(data.serial) + '</strong></div>' : '',
         '</div>',
+        imageUrl ? '<div style="margin:0 0 12px;"><img src="' + escapeHtml(imageUrl) + '" alt="' + escapeHtml(data.productName || 'Result PIN') + ' image" style="display:block;max-width:100%;height:auto;border:1px solid #ddd;border-radius:6px;"></div>' : '',
+        instructions ? '<div style="margin:0 0 12px;padding:12px;border:1px solid #ddd;border-radius:6px;background:#fff;"><div style="font-size:12px;color:#666;margin-bottom:4px;">HOW TO USE IT</div><div style="white-space:pre-wrap;">' + linkify(instructions) + '</div></div>' : '',
+        data.profileCode ? '<p style="margin:0 0 6px;">Profile Code: ' + escapeHtml(data.profileCode) + '</p>' : '',
         '<p style="margin:0 0 6px;">Reference: ' + escapeHtml(data.reference || '') + '</p>',
         '<p style="margin:0 0 6px;">Amount: ' + escapeHtml(amount) + '</p>',
         '<p style="margin:0 0 12px;"><a href="' + escapeHtml(downloadUrl) + '">Download voucher</a></p>',
-        portalUrl ? '<p style="margin:0 0 12px;"><a href="' + escapeHtml(portalUrl) + '">Check your result</a></p>' : '',
+        portalUrl ? '<p style="margin:0 0 12px;"><a href="' + escapeHtml(portalUrl) + '">' + escapeHtml(portalLabel) + '</a></p>' : '',
         '<p style="margin:0;color:#666;font-size:12px;">Keep this email safe. One ' + escapeHtml(label) + ' is for one candidate.</p>',
         '</div>'
     ].join('');
@@ -1469,11 +1540,18 @@ function renderResultProducts(products) {
         stock.style.cssText = 'font-size:12px; color:#666; margin:0 0 10px;';
         stock.textContent = product.available + ' available';
 
+        var isJambPortal = product.id === 'jamb-epin' || product.jambPortal === true;
         var button = document.createElement('button');
         button.className = 'btn-buy';
-        button.textContent = product.available > 0 ? 'Buy Now' : 'Out of Stock';
-        button.disabled = product.available === 0;
+        // The JAMB card always opens the portal: customers also need it to
+        // check status or retrieve a PIN when stock is temporarily empty.
+        button.textContent = isJambPortal ? 'Buy PIN' : (product.available > 0 ? 'Buy Now' : 'Out of Stock');
+        button.disabled = isJambPortal ? false : product.available === 0;
         button.onclick = function () {
+            if (isJambPortal) {
+                showPage('jamb-epin');
+                return;
+            }
             withButtonLoading(this, 'Starting...', function () { return payForResultProduct(product.id); });
         };
 
@@ -1517,17 +1595,42 @@ function loadResultProducts(focusProductId) {
         });
 }
 
+function resultEmailInputError(message) {
+    var error = document.getElementById('result-email-error');
+    if (!error) {return;}
+    error.textContent = message || '';
+    error.style.display = message ? 'block' : 'none';
+}
+
+function getValidResultEmail() {
+    var emailInput = document.getElementById('result-email');
+    var email = emailInput ? emailInput.value.trim() : '';
+    var valid = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email);
+    if (!valid) {
+        var message = 'Enter a valid email address (for example name@gmail.com) to continue.';
+        resultEmailInputError(message);
+        if (emailInput) {
+            emailInput.style.borderColor = '#b42318';
+            emailInput.focus();
+            if (typeof emailInput.scrollIntoView === 'function') {
+                emailInput.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }
+        }
+        setResultText('result-status', message);
+        return '';
+    }
+    resultEmailInputError('');
+    if (emailInput) {emailInput.style.borderColor = '#ccc';}
+    setResultText('result-status', '');
+    return email;
+}
+
 function payForResultProduct(productId) {
     var product = resultProducts.find(function (item) { return item.id === productId; });
     if (!product) {return Promise.resolve();}
 
-    var emailInput = document.getElementById('result-email');
-    var email = emailInput ? emailInput.value.trim() : '';
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
-        if (emailInput) {emailInput.focus();}
-        alert('Enter a valid email address for your PIN and receipt.');
-        return Promise.resolve();
-    }
+    var email = getValidResultEmail();
+    if (!email) {return Promise.resolve();}
     try { localStorage.setItem('sa_email', email); } catch (_err) { /* optional */ }
 
     var deviceId = getDeviceId();
@@ -1621,6 +1724,330 @@ function claimResultPayment(reference, attempt) {
         });
 }
 
+// ── JAMB UTME/DE ePIN portal ───────────────────────────────────────────────
+
+function jambEpinSwitchTab(tab) {
+    var buySection = document.getElementById('jamb-buy-section');
+    var statusSection = document.getElementById('jamb-status-section');
+    var navBuy = document.getElementById('jamb-nav-buy');
+    var navStatus = document.getElementById('jamb-nav-status');
+    if (!buySection || !statusSection) {return;}
+    buySection.classList.toggle('jep-hidden', tab !== 'buy');
+    statusSection.classList.toggle('jep-hidden', tab !== 'status');
+    if (navBuy) {navBuy.classList.toggle('active', tab === 'buy');}
+    if (navStatus) {navStatus.classList.toggle('active', tab === 'status');}
+    if (tab === 'status') {
+        var statusResult = document.getElementById('jamb-status-result');
+        if (statusResult) {statusResult.classList.add('jep-hidden');}
+    }
+}
+
+function jambEpinToggleHelp() {
+    var help = document.getElementById('jamb-profile-help');
+    if (help) {help.classList.toggle('jep-hidden');}
+}
+
+function renderJambConfig(config) {
+    var grid = document.getElementById('jamb-pricing-display');
+    var select = document.getElementById('jamb-pin-type');
+    var submit = document.getElementById('jamb-submit-btn');
+    var types = config && Array.isArray(config.types) ? config.types : [];
+
+    if (grid) {
+        grid.innerHTML = '';
+        if (types.length === 0) {
+            var empty = document.createElement('p');
+            empty.style.cssText = 'grid-column:1/-1; color:#fff; text-align:center; margin:0 0 10px;';
+            empty.textContent = 'JAMB ePINs are not available right now. Please check back later.';
+            grid.appendChild(empty);
+        } else {
+            types.forEach(function (type) {
+                var card = document.createElement('div');
+                card.className = 'jep-price-card' + (type.key === 'utmeWithMock' ? ' highlight' : '');
+                var price = document.createElement('h3');
+                price.textContent = '₦' + Number(type.price).toLocaleString();
+                var label = document.createElement('p');
+                label.textContent = type.typeName || type.name;
+                card.appendChild(price);
+                card.appendChild(label);
+                grid.appendChild(card);
+            });
+        }
+    }
+
+    if (select) {
+        select.innerHTML = '<option value="">-- Select Option --</option>';
+        types.forEach(function (type) {
+            var option = document.createElement('option');
+            option.value = type.key;
+            option.textContent = (type.optionName || type.typeName || type.name) +
+                ' (₦' + Number(type.price).toLocaleString() + ')' +
+                (type.available > 0 ? '' : ' - Out of stock');
+            option.disabled = !(type.available > 0);
+            select.appendChild(option);
+        });
+    }
+
+    if (submit) {
+        var hasStock = types.some(function (type) { return type.available > 0; });
+        submit.disabled = !hasStock;
+        submit.textContent = hasStock ? 'Proceed to Payment' : 'Out of Stock';
+    }
+}
+
+function loadJambEpin() {
+    var grid = document.getElementById('jamb-pricing-display');
+    if (grid && !grid.children.length) {
+        grid.innerHTML = '<p style="grid-column:1/-1; color:#fff; text-align:center; margin:0 0 10px;">Loading prices...</p>';
+    }
+    return fetch(API_URL + '/result-pins/jamb', { cache: 'no-store' })
+        .then(function (response) {
+            return response.json().catch(function () { return {}; }).then(function (data) {
+                if (!response.ok) {throw new Error(data.error || 'Could not load JAMB ePIN prices.');}
+                return data;
+            });
+        })
+        .then(function (data) {
+            jambConfig = data;
+            renderJambConfig(data);
+        })
+        .catch(function (error) {
+            if (grid) {
+                grid.innerHTML = '<p style="grid-column:1/-1; color:#fff; text-align:center; margin:0 0 10px;">' +
+                    escapeHtml(error.message || 'Could not load JAMB ePIN prices.') + '</p>';
+            }
+            var submit = document.getElementById('jamb-submit-btn');
+            if (submit) {submit.disabled = true;}
+        });
+}
+
+function showJambOrderSuccess(data) {
+    var panel = document.getElementById('jamb-order-result');
+    if (!panel) {return;}
+    currentJambDelivery = data;
+    jambEpinSwitchTab('buy');
+    var typeName = data.jambTypeName || data.productName || 'JAMB ePIN';
+    var portalUrl = data.portalUrl || (jambConfig && jambConfig.portalUrl) || 'https://efacility.jamb.gov.ng/';
+    if (!/^https?:\/\//i.test(String(portalUrl))) {portalUrl = 'https://efacility.jamb.gov.ng/';}
+    var instructions = data.instructions || (jambConfig && jambConfig.instructions) || '';
+    var rawImageUrl = String(data.imageUrl || (jambConfig && jambConfig.imageUrl) || '').trim();
+    var safeImageUrl = /^https?:\/\//i.test(rawImageUrl) || /^\/?assets\//i.test(rawImageUrl);
+    panel.classList.remove('jep-hidden');
+    panel.innerHTML =
+        '<h2>✅ Payment Successful!</h2>' +
+        '<p>Order ID: <strong style="font-size:1.2em; color:#e67e22;">' + escapeHtml(data.reference || '') + '</strong></p>' +
+        '<p>Type: <strong>' + escapeHtml(typeName) + '</strong></p>' +
+        '<p>Amount Paid: <strong>₦' + Number(data.amount || 0).toLocaleString() + '</strong></p>' +
+        '<div style="background:#fff; border:2px solid #2ecc71; padding:15px; border-radius:6px; margin:15px 0;">' +
+            '<p style="color:#27ae60; font-weight:bold; margin-bottom:5px;">Your JAMB ePIN:</p>' +
+            '<p style="font-size:1.6em; font-weight:bold; color:#1e5631; letter-spacing:1px; word-break:break-all; margin:0;">' +
+                escapeHtml(data.pin || '') + '</p>' +
+        '</div>' +
+        (safeImageUrl ? '<div style="margin:15px 0;"><img src="' + escapeHtml(safeImageUrl) + '" alt="' + escapeHtml(typeName) + ' image" style="max-width:100%; max-height:360px; border-radius:8px; border:1px solid #ddd;"></div>' : '') +
+        '<p style="font-size:0.9em;">Use this PIN on the JAMB portal: ' +
+            '<a href="' + escapeHtml(portalUrl) + '" target="_blank" rel="noopener noreferrer" style="color:#2980b9; font-weight:bold;">JAMB e-Facility</a></p>' +
+        (instructions ? '<div class="jep-help-box" style="margin-top:12px;">' + linkify(instructions) + '</div>' : '') +
+        '<p id="jamb-email-status" role="status" aria-live="polite" style="font-size:13px; color:#0066cc; margin:12px 0 0;"></p>' +
+        '<button type="button" id="jamb-email-retry" class="jep-btn-link" style="display:none; border:none; background:none; padding:0; cursor:pointer;">Retry Email</button>' +
+        '<br><a class="jep-btn-link" onclick="jambEpinSwitchTab(\'status\')">Click here to check status later</a>';
+    var retry = document.getElementById('jamb-email-retry');
+    if (retry) {
+        retry.onclick = function () {
+            withButtonLoading(this, 'Sending...', function () { return sendJambEmail(currentJambDelivery); });
+        };
+    }
+    if (panel.scrollIntoView) {
+        panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+    sendJambEmail(data);
+}
+
+async function jambClaimPayment(reference, attempt) {
+    var tries = Number(attempt) || 0;
+    reference = String(reference || '').trim().toUpperCase();
+    try {
+        var response = await fetch(API_URL + '/result-pins/claim', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ reference: reference, deviceId: getDeviceId() })
+        });
+        var data = await response.json().catch(function () { return {}; });
+        if (!response.ok) {
+            var error = new Error(data.error || 'Could not verify payment.');
+            error.status = response.status;
+            throw error;
+        }
+        clearReturnedPayment(reference);
+        showJambOrderSuccess(data);
+        return data;
+    } catch (error) {
+        if (error.status === 402 && tries < 3) {
+            await new Promise(function (resolve) { setTimeout(resolve, 2500); });
+            return jambClaimPayment(reference, tries + 1);
+        }
+        var panel = document.getElementById('jamb-order-result');
+        if (panel) {
+            panel.classList.remove('jep-hidden');
+            panel.innerHTML =
+                '<h2 style="color:#e74c3c;">Payment not confirmed yet</h2>' +
+                '<p>' + escapeHtml(error.message || 'Could not verify payment.') + '</p>' +
+                '<p>If you have already been debited, check the status again in a moment with Order ID <strong>' +
+                    escapeHtml(reference) + '</strong>.</p>';
+        }
+        return null;
+    }
+}
+
+async function jambEpinPlaceOrder(event) {
+    event.preventDefault();
+    var submitBtn = document.getElementById('jamb-submit-btn');
+    if (!submitBtn || submitBtn.disabled) {return;}
+    var originalLabel = submitBtn.textContent;
+    var phone = (document.getElementById('jamb-phone') || {}).value || '';
+    var email = ((document.getElementById('jamb-email') || {}).value || '').trim();
+    var profileCode = ((document.getElementById('jamb-profile-code') || {}).value || '').trim();
+    var typeKey = (document.getElementById('jamb-pin-type') || {}).value || '';
+    var type = (jambConfig && Array.isArray(jambConfig.types) ? jambConfig.types : []).find(function (item) {
+        return item.key === typeKey;
+    });
+    if (!type) {alert('Select a PIN type to continue.'); return;}
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+        var emailEl = document.getElementById('jamb-email');
+        if (emailEl) {
+            emailEl.focus();
+            if (typeof emailEl.scrollIntoView === 'function') {
+                emailEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }
+        }
+        alert('Enter a valid email address for your PIN and receipt.');
+        return;
+    }
+    phone = phone.trim();
+    if (!profileCode) {alert('Enter your JAMB profile code.'); return;}
+
+    submitBtn.disabled = true;
+    submitBtn.textContent = 'Starting payment...';
+    var refresh = false;
+    try {
+        var deviceId = getDeviceId();
+        try {
+            setVerifiedLocalStorage('sa_device_id', deviceId);
+        } catch (storageError) {
+            throw new Error(storageError.message || 'Enable browser storage before starting checkout.');
+        }
+        try { localStorage.setItem('sa_email', email); } catch (_err) { /* optional */ }
+
+        var paystackReady = isPaystackReady() || await whenPaystackReady();
+        if (!paystackReady) {
+            throw new Error('Payment library could not load. Check your connection and try again.');
+        }
+        var publicKey = await getPaystackPublicKey();
+        var response = await fetch(API_URL + '/result-pins/checkout', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                productId: type.productId,
+                email: email,
+                phone: phone,
+                profileCode: profileCode,
+                deviceId: deviceId
+            })
+        });
+        var data = await response.json().catch(function () { return {}; });
+        if (!response.ok) {throw new Error(data.error || 'Checkout failed.');}
+
+        var paidReference = await new Promise(function (resolve, reject) {
+            var popup = new PaystackPop();
+            var callbacks = {
+                onSuccess: function (transaction) {
+                    resolve((transaction && transaction.reference) || data.reference);
+                },
+                onCancel: function () { resolve(null); },
+                onError: function (error) { reject(new Error((error && error.message) || 'Payment could not load.')); }
+            };
+            if (data.accessCode) {
+                popup.resumeTransaction(data.accessCode, callbacks);
+            } else {
+                popup.newTransaction({
+                    key: publicKey,
+                    email: email,
+                    amount: Math.round(Number(data.amount) * 100),
+                    currency: data.currency || 'NGN',
+                    reference: data.reference,
+                    onSuccess: callbacks.onSuccess,
+                    onCancel: callbacks.onCancel,
+                    onError: callbacks.onError
+                });
+            }
+        });
+        if (!paidReference) {return;}
+        submitBtn.textContent = 'Verifying payment...';
+        var claimed = await jambClaimPayment(paidReference, 0);
+        if (claimed) {
+            var form = document.getElementById('jamb-pin-form');
+            if (form) {form.reset();}
+            refresh = true;
+        }
+    } catch (error) {
+        alert(error.message || 'Could not start payment.');
+    } finally {
+        submitBtn.disabled = false;
+        submitBtn.textContent = originalLabel;
+    }
+    if (refresh) {loadJambEpin();}
+}
+
+async function jambEpinCheckStatus() {
+    var input = document.getElementById('jamb-search-id');
+    var identifier = input ? input.value.trim() : '';
+    var resultBox = document.getElementById('jamb-status-result');
+    if (!resultBox) {return;}
+    if (!identifier) {alert('Please enter an ID'); return;}
+    resultBox.classList.remove('jep-hidden');
+    resultBox.innerHTML = '<h2>Order Details</h2><p>Checking status...</p>';
+    try {
+        var response = await fetch(API_URL + '/result-pins/jamb-status', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ identifier: identifier })
+        });
+        var data = await response.json().catch(function () { return {}; });
+        if (!response.ok) {throw new Error(data.error || 'Order not found. Check your Order ID or Profile Code.');}
+        var order = data.order || {};
+        var statusHtml = '';
+        if (order.status === 'paid') {
+            var portalUrl = order.portalUrl || (jambConfig && jambConfig.portalUrl) || 'https://efacility.jamb.gov.ng/';
+            if (!/^https?:\/\//i.test(String(portalUrl))) {portalUrl = 'https://efacility.jamb.gov.ng/';}
+            var statusImageUrl = String(order.imageUrl || '').trim();
+            var safeStatusImage = /^https?:\/\//i.test(statusImageUrl) || /^\/?assets\//i.test(statusImageUrl);
+            statusHtml =
+                '<div style="background:#e8f8f5; padding:15px; border-radius:5px; margin-top:10px;">' +
+                    '<p style="color:#27ae60; font-weight:bold;">Status: Completed ✅</p>' +
+                    '<p>Your ePIN is: <strong style="font-size:1.5em; color:#1e5631; word-break:break-all;">' +
+                        escapeHtml(order.pin || '') + '</strong></p>' +
+                    (safeStatusImage ? '<div style="margin:12px 0;"><img src="' + escapeHtml(statusImageUrl) + '" alt="JAMB PIN image" style="max-width:100%; max-height:320px; border-radius:8px; border:1px solid #ddd;"></div>' : '') +
+                    '<p style="font-size:0.8em; margin-top:5px;">Go to the ' +
+                        '<a href="' + escapeHtml(portalUrl) + '" target="_blank" rel="noopener noreferrer" style="color:#2980b9;">JAMB portal</a>' +
+                        ' to use this PIN.</p>' +
+                '</div>';
+        } else if (order.status === 'pending') {
+            statusHtml = '<p style="color:#e67e22; font-weight:bold;">Status: Pending (Awaiting payment confirmation)</p>';
+        } else {
+            statusHtml = '<p style="color:#e74c3c; font-weight:bold;">Status: ' + escapeHtml(String(order.status || 'Pending')) + '</p>';
+        }
+        resultBox.innerHTML =
+            '<h2>Order Details</h2>' +
+            '<p><strong>Order ID:</strong> ' + escapeHtml(order.reference || '') + '</p>' +
+            '<p><strong>Type:</strong> ' + escapeHtml(order.typeName || order.productName || '') + '</p>' +
+            '<p><strong>Amount:</strong> ₦' + Number(order.amount || 0).toLocaleString() + '</p>' +
+            statusHtml;
+    } catch (error) {
+        resultBox.innerHTML =
+            '<h2 style="color:#e74c3c;">Error</h2>' +
+            '<p>' + escapeHtml(error.message || 'Order not found. Check your Order ID or Profile Code.') + '</p>';
+    }
+}
+
 function waitForEmailJS() {
     if (window.emailjs && typeof window.emailjs.send === 'function') {return Promise.resolve(true);}
     var waited = 0;
@@ -1649,31 +2076,23 @@ function loadResultEmailConfig() {
         .catch(function () { resultEmailConfig = null; return null; });
 }
 
-async function sendResultEmail(data) {
-    var status = document.getElementById('result-email-status');
-    var retry = document.getElementById('result-email-retry');
-    if (!data || !data.claimToken) {return;}
-    var setStatus = function (message, color) {
-        if (status) {status.textContent = message; status.style.color = color || '#666';}
-    };
-
+async function deliverReceiptEmail(data) {
+    if (!data || !data.claimToken || !data.email) {
+        return { ok: false, message: 'No buyer email was saved for this order.' };
+    }
     var config = await loadResultEmailConfig();
     if (!config) {
-        setStatus('Email is not available. Use the download button.', '#b42318');
-        return;
+        return { ok: false, message: 'Email is not configured. Use the download button.' };
     }
     if (!await waitForEmailJS()) {
-        setStatus('Email could not load. Use the download button.', '#b42318');
-        return;
+        return { ok: false, message: 'Email could not load. Use the download button.' };
     }
-
-    setStatus('Sending email...', '#0066cc');
     try {
         await window.emailjs.send(
             config.serviceId,
             config.templateId,
             {
-                to_email: data.email || '',
+                to_email: data.email,
                 html: buildResultEmailHtml(data)
             },
             {
@@ -1682,9 +2101,7 @@ async function sendResultEmail(data) {
             }
         );
     } catch (error) {
-        setStatus('Email failed. Retry or use the download button.', '#b42318');
-        if (retry) {retry.style.display = 'inline-block';}
-        return;
+        return { ok: false, message: 'Email failed. Retry or use the download button.' };
     }
 
     try {
@@ -1696,8 +2113,31 @@ async function sendResultEmail(data) {
     } catch (_err) {
         // The receipt was sent; recording the outcome is best-effort.
     }
-    setStatus('Sent to ' + (data.email || 'your email') + '. Check your inbox.', 'green');
-    if (retry) {retry.style.display = 'none';}
+    return { ok: true, message: 'Sent to ' + data.email + '. Check your inbox.' };
+}
+
+async function sendResultEmail(data) {
+    var status = document.getElementById('result-email-status');
+    var retry = document.getElementById('result-email-retry');
+    var setStatus = function (message, color) {
+        if (status) {status.textContent = message; status.style.color = color || '#666';}
+    };
+    setStatus('Sending email...', '#0066cc');
+    var result = await deliverReceiptEmail(data);
+    setStatus(result.message, result.ok ? 'green' : '#b42318');
+    if (retry) {retry.style.display = result.ok ? 'none' : 'inline-block';}
+}
+
+async function sendJambEmail(data) {
+    var status = document.getElementById('jamb-email-status');
+    var retry = document.getElementById('jamb-email-retry');
+    var setStatus = function (message, color) {
+        if (status) {status.textContent = message; status.style.color = color || '#666';}
+    };
+    setStatus('Sending receipt to ' + (data.email || 'your email') + '...', '#0066cc');
+    var result = await deliverReceiptEmail(data);
+    setStatus(result.message, result.ok ? 'green' : '#b42318');
+    if (retry) {retry.style.display = result.ok ? 'none' : 'inline-block';}
 }
 
 function showResultSuccess(data) {
@@ -1717,6 +2157,35 @@ function showResultSuccess(data) {
     if (portalLink) {
         portalLink.href = data.portalUrl || '#';
         portalLink.style.display = data.portalUrl ? 'inline' : 'none';
+    }
+
+    var imageWrap = document.getElementById('result-image-wrap');
+    var imageEl = document.getElementById('result-image');
+    if (imageWrap && imageEl) {
+        var rawImageUrl = String(data.imageUrl || '').trim();
+        var safeImageUrl = /^https?:\/\//i.test(rawImageUrl) || /^\/?assets\//i.test(rawImageUrl);
+        if (safeImageUrl) {
+            imageEl.onerror = function () { imageWrap.style.display = 'none'; };
+            imageEl.src = rawImageUrl;
+            imageEl.alt = (data.productName || 'Result PIN') + ' image';
+            imageWrap.style.display = 'block';
+        } else {
+            imageEl.onerror = null;
+            imageEl.removeAttribute('src');
+            imageWrap.style.display = 'none';
+        }
+    }
+
+    var instructionsEl = document.getElementById('result-instructions');
+    if (instructionsEl) {
+        var instructions = String(data.instructions || '').trim();
+        if (instructions) {
+            instructionsEl.innerHTML = linkify(instructions);
+            instructionsEl.style.display = 'block';
+        } else {
+            instructionsEl.innerHTML = '';
+            instructionsEl.style.display = 'none';
+        }
     }
 
     var downloadButton = document.getElementById('result-download-btn');
@@ -1933,6 +2402,11 @@ function handleReturnedPayment() {
         verifyTutorialPayment(null, reference);
         return;
     }
+    if (/^JAM_[A-F0-9]{16}$/i.test(reference)) {
+        showPage('jamb-epin', { skipHistory: true });
+        jambClaimPayment(reference, 0);
+        return;
+    }
     if (/^RES_[A-F0-9]{16}$/i.test(reference)) {
         showPage('results', { skipHistory: true });
         claimResultPayment(reference, 0);
@@ -1971,7 +2445,7 @@ function verifyAndShowContent() {
             if (!result.ok) { errorMsg.innerText = result.data.error || 'Invalid PIN'; errorMsg.style.display = 'block'; return; }
             var pinData = result.data; var subjects = Array.isArray(pinData.subjects) ? pinData.subjects : []; var contentText = '';
             subjects.forEach(function (subject) { if (subject.content && subject.content.trim() !== '') { contentText += '--- ' + subject.name.toUpperCase() + ' ---\n'; contentText += subject.content + '\n\n'; } });
-            answersDiv.innerHTML = '<pre style="font-family:monospace; white-space:pre-wrap; margin-bottom:20px; color:black; font-size:16px;">' + escapeHtml(contentText) + '</pre>';
+            answersDiv.innerHTML = '<pre style="font-family:monospace; white-space:pre-wrap; margin-bottom:20px; color:black; font-size:16px;">' + linkify(contentText) + '</pre>';
             var hasImages = false;
             subjects.forEach(function (subject) { var images = Array.isArray(subject.qaImages) ? subject.qaImages : []; if (images.length === 0) {return;} hasImages = true; answersDiv.innerHTML += '<h4 style="margin-top:15px; color:var(--primary-blue);">' + escapeHtml(subject.name) + ' Images:</h4><div style="display:flex; flex-wrap:wrap; gap:10px;">'; images.forEach(function (imgUrl) { if (/^https?:\/\//i.test(String(imgUrl))) { answersDiv.innerHTML += '<img src="' + escapeHtml(imgUrl) + '" alt="' + escapeHtml(subject.name) + '" style="max-width:100%; border-radius:5px; border:1px solid #ddd;">'; } }); answersDiv.innerHTML += '</div>'; });
             if (contentText.trim() === '' && !hasImages) { answersDiv.innerHTML = '<p style="color:red;">No content found. Please contact support.</p>'; }
@@ -2031,9 +2505,22 @@ function initSite() {
         if (savedResultEmail && !savedResultEmail.value) {
             savedResultEmail.value = savedEmail;
         }
+        if (savedResultEmail) {
+            savedResultEmail.addEventListener('input', function () {
+                savedResultEmail.style.borderColor = '#ccc';
+                resultEmailInputError('');
+                if (document.getElementById('result-status')) {
+                    setResultText('result-status', '');
+                }
+            });
+        }
         var savedNovelEmail = document.getElementById('novel-email');
         if (savedNovelEmail && !savedNovelEmail.value) {
             savedNovelEmail.value = savedEmail;
+        }
+        var savedJambEmail = document.getElementById('jamb-email');
+        if (savedJambEmail && !savedJambEmail.value) {
+            savedJambEmail.value = savedEmail;
         }
     } catch (_err) {
         // The email can still be typed manually.

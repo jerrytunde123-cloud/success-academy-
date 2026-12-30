@@ -4,6 +4,8 @@ const routes = {
     catalog: require('../../lib/handlers/result-pins/catalog'),
     checkout: require('../../lib/handlers/result-pins/checkout'),
     claim: require('../../lib/handlers/result-pins/claim'),
+    jamb: require('../../lib/handlers/result-pins/jamb'),
+    'jamb-status': require('../../lib/handlers/result-pins/jamb-status'),
     voucher: require('../../lib/handlers/result-pins/voucher'),
     emailjs: require('../../lib/handlers/result-pins/emailjs'),
     emailed: require('../../lib/handlers/result-pins/emailed')

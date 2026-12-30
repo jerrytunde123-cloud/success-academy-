@@ -49,6 +49,8 @@ test('migrate() upgrades the legacy schema without losing existing data', async 
         assert.equal(await hasColumn(adapter, 'pins', 'lastUsedAt'), true);
         assert.equal(await hasColumn(adapter, 'enquiries', 'repliedAt'), true);
         assert.equal(await hasColumn(adapter, 'news', 'updatedAt'), true);
+        assert.equal(await hasColumn(adapter, 'result_orders', 'phone'), true);
+        assert.equal(await hasColumn(adapter, 'result_orders', 'profileCode'), true);
 
         const oldPin = await adapter.query('SELECT * FROM pins WHERE pin = ?', ['OLDPIN1']);
         assert.equal(oldPin.length, 1);
@@ -69,15 +71,21 @@ test('migrate() upgrades the legacy schema without losing existing data', async 
 
         const version = await adapter.query("SELECT value FROM meta WHERE key = 'schema_version'");
         assert.equal(version[0].value, String(SCHEMA_VERSION));
-        assert.equal(SCHEMA_VERSION, 9);
+        assert.equal(SCHEMA_VERSION, 10);
         assert.equal(await hasColumn(adapter, 'result_products', 'imageUrl'), true);
 
         const resultProducts = await adapter.query('SELECT * FROM result_products');
-        assert.equal(resultProducts.length, 4);
+        assert.equal(resultProducts.length, 7);
         const waecProduct = resultProducts.find(function (product) { return product.id === 'waec'; });
         const necoProduct = resultProducts.find(function (product) { return product.id === 'neco'; });
         assert.equal(waecProduct && Number(waecProduct.priceKobo), 525000);
         assert.equal(necoProduct && Number(necoProduct.priceKobo), 240000);
+        const jambDe = resultProducts.find(function (product) { return product.id === 'jamb-epin-de'; });
+        const jambUtme = resultProducts.find(function (product) { return product.id === 'jamb-epin-utme-no-mock'; });
+        const jambMock = resultProducts.find(function (product) { return product.id === 'jamb-epin-utme-with-mock'; });
+        assert.equal(jambDe && Number(jambDe.priceKobo), 570000);
+        assert.equal(jambUtme && Number(jambUtme.priceKobo), 720000);
+        assert.equal(jambMock && Number(jambMock.priceKobo), 870000);
 
         const tables = await adapter.query("SELECT name FROM sqlite_master WHERE type = 'table'");
         const names = tables.map(function (row) { return row.name; });

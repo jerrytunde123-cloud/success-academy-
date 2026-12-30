@@ -628,11 +628,341 @@ function renderResultOrders(orders) {
     });
 }
 
+function setJambStatus(message, tone) {
+    var el = $('jamb-status');
+    if (!el) {return;}
+    el.textContent = message || '';
+    el.className = 'status-msg' + (tone ? ' is-' + tone : '');
+}
+
+function renderJambPrices(types) {
+    var container = $('jamb-prices-form');
+    if (!container) {return;}
+    container.innerHTML = '';
+    (types || []).forEach(function (type) {
+        var key = resultKey(type.key);
+        var box = document.createElement('div');
+        box.className = 'upload-box';
+
+        var row = document.createElement('div');
+        row.className = 'jamb-price-row';
+        row.innerHTML =
+            '<label for="jamb-price-' + key + '">' + escapeHtml(type.typeName) + '</label>' +
+            '<input type="number" min="0" step="1" id="jamb-price-' + key + '" value="' + Number(type.price) + '">' +
+            '<label class="jamb-active-label"><input type="checkbox" id="jamb-active-' + key + '"' + (type.active ? ' checked' : '') + '> Enabled</label>';
+        box.appendChild(row);
+
+        var imageBox = document.createElement('div');
+        imageBox.className = 'result-image-box';
+        var imageTitle = document.createElement('h5');
+        imageTitle.innerHTML = '<i class="fas fa-image"></i> PIN Image for ' + escapeHtml(type.typeName) + ' (optional)';
+        imageBox.appendChild(imageTitle);
+
+        var preview = document.createElement('div');
+        preview.className = 'result-image-preview';
+        if (type.imageUrl) {
+            var img = document.createElement('img');
+            img.src = type.imageUrl;
+            img.alt = type.typeName + ' PIN image';
+            preview.appendChild(img);
+        } else {
+            var empty = document.createElement('span');
+            empty.textContent = 'No image uploaded';
+            preview.appendChild(empty);
+        }
+        imageBox.appendChild(preview);
+
+        var controls = document.createElement('div');
+        controls.className = 'result-image-controls';
+        var fileInput = document.createElement('input');
+        fileInput.type = 'file';
+        fileInput.accept = 'image/*';
+        fileInput.id = 'jamb-image-file-' + key;
+        fileInput.setAttribute('aria-label', 'Choose PIN image for ' + type.typeName);
+        controls.appendChild(fileInput);
+
+        var uploadBtn = document.createElement('button');
+        uploadBtn.type = 'button';
+        uploadBtn.className = 'save-btn small';
+        uploadBtn.innerHTML = '<i class="fas fa-upload"></i> ' + (type.imageUrl ? 'Replace Image' : 'Upload Image');
+        uploadBtn.addEventListener('click', function () {
+            withButtonLoading(uploadBtn, 'Uploading...', function () {
+                return uploadJambTypeImage(type, fileInput);
+            });
+        });
+        controls.appendChild(uploadBtn);
+
+        if (type.imageUrl) {
+            var removeBtn = document.createElement('button');
+            removeBtn.type = 'button';
+            removeBtn.className = 'save-btn small ghost';
+            removeBtn.textContent = 'Remove Image';
+            removeBtn.addEventListener('click', function () {
+                withButtonLoading(removeBtn, 'Removing...', function () {
+                    return removeJambTypeImage(type);
+                });
+            });
+            controls.appendChild(removeBtn);
+        }
+        imageBox.appendChild(controls);
+
+        var hint = document.createElement('p');
+        hint.className = 'result-image-hint';
+        hint.textContent = 'Shown with the JAMB PIN after purchase and included in the automatic receipt email. JPG, PNG, WebP or GIF, max ' + MAX_UPLOAD_MB + ' MB.';
+        imageBox.appendChild(hint);
+
+        var imageStatus = document.createElement('p');
+        imageStatus.id = 'jamb-image-status-' + key;
+        imageStatus.className = 'status-msg result-image-status';
+        imageStatus.setAttribute('role', 'status');
+        imageStatus.setAttribute('aria-live', 'polite');
+        imageBox.appendChild(imageStatus);
+
+        box.appendChild(imageBox);
+        container.appendChild(box);
+    });
+}
+
+function jambProductUpdates(overrides) {
+    var types = (resultData && resultData.jamb && resultData.jamb.types) || [];
+    return types.map(function (type) {
+        var key = resultKey(type.key);
+        var priceEl = $('jamb-price-' + key);
+        var activeEl = $('jamb-active-' + key);
+        var price = priceEl ? Number(priceEl.value) : Number(type.price);
+        if (!Number.isInteger(price) || price < 0) {
+            throw new Error('Enter a whole naira price of 0 or more for ' + type.typeName + '.');
+        }
+        var update = {
+            id: type.productId,
+            price: price,
+            cost: type.cost,
+            portalUrl: type.portalUrl,
+            instructions: type.instructions,
+            imageUrl: type.imageUrl || '',
+            active: activeEl ? activeEl.checked : Boolean(type.active)
+        };
+        if (overrides && overrides[type.productId]) {
+            update = Object.assign(update, overrides[type.productId]);
+        }
+        return update;
+    });
+}
+
+async function uploadJambTypeImage(type, input) {
+    var file = input && input.files && input.files[0];
+    if (!file) {
+        setJambStatus('Select an image for ' + type.typeName + ' first.', 'error');
+        return;
+    }
+    try {
+        var imageUrl = await uploadFileToR2(file);
+        var overrides = {};
+        overrides[type.productId] = { imageUrl: imageUrl };
+        var updates = jambProductUpdates(overrides);
+        await api('/admin/result-pins', { method: 'POST', body: { action: 'saveProducts', products: updates } });
+        await loadResultData();
+        setJambStatus('PIN image uploaded for ' + type.typeName + '. Buyers will see it on screen and in their email.', 'success');
+    } catch (err) {
+        setJambStatus(err.message || 'Could not upload the PIN image.', 'error');
+    }
+}
+
+async function removeJambTypeImage(type) {
+    var confirmed = await confirmDeletion(
+        'Remove PIN image for ' + type.typeName + '?',
+        'Buyers will only see the PIN text until you upload another image.',
+        false
+    );
+    if (!confirmed) {return;}
+    try {
+        var overrides = {};
+        overrides[type.productId] = { imageUrl: '' };
+        var updates = jambProductUpdates(overrides);
+        await api('/admin/result-pins', { method: 'POST', body: { action: 'saveProducts', products: updates } });
+        await loadResultData();
+        setJambStatus('PIN image removed for ' + type.typeName + '.', 'success');
+    } catch (err) {
+        setJambStatus(err.message || 'Could not remove the PIN image.', 'error');
+    }
+}
+
+function renderJambInventory(stock, types) {
+    var body = $('jamb-inventory-body');
+    if (!body) {return;}
+    body.innerHTML = '';
+    if (!stock || stock.length === 0) {
+        body.innerHTML = '<tr><td colspan="4">No JAMB ePINs in stock yet.</td></tr>';
+        return;
+    }
+    var typeNames = {};
+    (types || []).forEach(function (type) { typeNames[type.productId] = type.typeName; });
+    stock.forEach(function (item) {
+        var status = item.status === 'available' ? 'Available'
+            : item.status === 'sold' ? 'Used'
+                : item.status === 'reserved' ? 'Reserved' : item.status;
+        var row = document.createElement('tr');
+        var action = item.status === 'available'
+            ? '<button type="button" class="danger-btn" onclick="withButtonLoading(this, \'Deleting...\', () => deleteJambPin(' + Number(item.id) + '))">Delete</button>'
+            : '';
+        row.innerHTML =
+            '<td><strong>' + escapeHtml(item.pin) + '</strong></td>' +
+            '<td>' + escapeHtml(typeNames[item.productId] || item.productName || item.productId) + '</td>' +
+            '<td>' + escapeHtml(status) + '</td>' +
+            '<td>' + action + '</td>';
+        body.appendChild(row);
+    });
+}
+
+function renderJambOrders(orders, types, stock) {
+    var body = $('jamb-orders-body');
+    if (!body) {return;}
+    body.innerHTML = '';
+    if (!orders || orders.length === 0) {
+        body.innerHTML = '<tr><td colspan="8">No JAMB ePIN orders yet.</td></tr>';
+        return;
+    }
+    var typeNames = {};
+    (types || []).forEach(function (type) { typeNames[type.productId] = type.typeName; });
+    orders.forEach(function (order) {
+        var row = document.createElement('tr');
+        var typeName = typeNames[order.productId] || order.productName || order.productId;
+        var customer = [order.email, order.phone].filter(Boolean).join(' • ');
+        var actionHtml = '';
+        if (order.status === 'pending') {
+            var available = (stock || []).filter(function (item) {
+                return item.productId === order.productId && item.status === 'available';
+            });
+            var options = '<option value="">Reserved PIN' + (order.pin ? ' (' + escapeHtml(order.pin) + ')' : ' (auto)') + '</option>';
+            available.forEach(function (item) {
+                options += '<option value="' + Number(item.id) + '">' + escapeHtml(item.pin) + '</option>';
+            });
+            actionHtml =
+                '<div class="jamb-assign-box">' +
+                '<select id="jamb-assign-' + escapeHtml(order.reference) + '" aria-label="PIN for ' + escapeHtml(order.reference) + '">' + options + '</select>' +
+                '<button type="button" class="save-btn small" onclick="withButtonLoading(this, \'Assigning...\', () => assignJambOrderPin(\'' + escapeHtml(order.reference) + '\'))">Assign PIN</button>' +
+                '</div>';
+        } else {
+            var deleteButton = '<button type="button" class="danger-btn" onclick="withButtonLoading(this, \'Deleting...\', () => deleteJambOrder(\'' + escapeHtml(order.reference) + '\'))">Delete</button>';
+            if (order.status === 'paid') {
+                actionHtml = '<strong style="color:green;">' + escapeHtml(order.pin || '') + '</strong> ' + deleteButton;
+            } else {
+                actionHtml = escapeHtml(order.status) + ' ' + deleteButton;
+            }
+        }
+        row.innerHTML =
+            '<td>' + escapeHtml(String(order.createdAt || '').replace('T', ' ').slice(0, 16)) + '</td>' +
+            '<td>' + escapeHtml(order.reference) + '</td>' +
+            '<td>' + escapeHtml(typeName) + '</td>' +
+            '<td>' + escapeHtml(customer) + '</td>' +
+            '<td>' + escapeHtml(order.profileCode || '') + '</td>' +
+            '<td>₦' + Number((Number(order.amount) || 0) / 100).toLocaleString() + '</td>' +
+            '<td>' + escapeHtml(order.status) + '</td>' +
+            '<td>' + actionHtml + '</td>';
+        body.appendChild(row);
+    });
+}
+
+function renderJambEpin(jamb) {
+    var data = jamb || { types: [], stock: [], orders: [] };
+    var types = Array.isArray(data.types) ? data.types : [];
+    var stock = Array.isArray(data.stock) ? data.stock : [];
+    var orders = Array.isArray(data.orders) ? data.orders : [];
+    renderJambPrices(types);
+    renderJambInventory(stock, types);
+    renderJambOrders(orders, types, stock);
+
+    var select = $('jamb-inv-product');
+    if (select) {
+        var previous = select.value;
+        select.innerHTML = '<option value="">-- Select PIN Type --</option>';
+        types.forEach(function (type) {
+            var option = document.createElement('option');
+            option.value = type.productId;
+            option.textContent = type.typeName + ' (' + Number(type.available) + ' available)';
+            select.appendChild(option);
+        });
+        if (previous) {select.value = previous;}
+    }
+}
+
+window.saveJambEpinPrices = async function () {
+    try {
+        var updates = jambProductUpdates();
+        if (updates.length === 0) {return;}
+        await api('/admin/result-pins', { method: 'POST', body: { action: 'saveProducts', products: updates } });
+        await loadResultData();
+        setJambStatus('JAMB ePIN prices and availability saved.', 'success');
+    } catch (err) {
+        setJambStatus(err.message || 'Could not save JAMB ePIN prices.', 'error');
+    }
+};
+
+window.addJambEpinPins = async function () {
+    var productId = $('jamb-inv-product').value;
+    var lines = $('jamb-inv-lines').value;
+    if (!productId) {alert('Select a PIN type first.'); return;}
+    if (!lines.trim()) {alert('Enter at least one PIN.'); return;}
+    try {
+        var data = await api('/admin/result-pins', {
+            method: 'POST',
+            body: { action: 'addPins', productId: productId, lines: lines }
+        });
+        var message = 'Added ' + data.added + ' PIN(s).';
+        if (data.skipped) {message += ' Skipped ' + data.skipped + ' duplicate(s).';}
+        $('jamb-inv-lines').value = '';
+        await loadResultData();
+        setJambStatus(message, 'success');
+    } catch (err) {
+        setJambStatus(err.message || 'Could not add PINs.', 'error');
+    }
+};
+
+window.assignJambOrderPin = async function (reference) {
+    var select = $('jamb-assign-' + reference);
+    var pinId = select && select.value ? Number(select.value) : null;
+    try {
+        await api('/admin/result-pins', {
+            method: 'POST',
+            body: { action: 'assignPin', reference: reference, pinId: pinId }
+        });
+        await loadResultData();
+        setJambStatus('PIN assigned to order ' + reference + '.', 'success');
+    } catch (err) {
+        setJambStatus(err.message || 'Could not assign a PIN.', 'error');
+    }
+};
+
+window.deleteJambOrder = async function (reference) {
+    var confirmed = await confirmDeletion('Delete this order?', 'The sold PIN record stays in stock history.', false);
+    if (!confirmed) {return;}
+    try {
+        await api('/admin/result-pins', { method: 'POST', body: { action: 'deleteOrder', reference: reference } });
+        await loadResultData();
+        setJambStatus('Order deleted.', 'success');
+    } catch (err) {
+        setJambStatus(err.message || 'Could not delete the order.', 'error');
+    }
+};
+
+window.deleteJambPin = async function (id) {
+    var confirmed = await confirmDeletion('Delete this PIN?', 'Only unused PINs can be deleted.', false);
+    if (!confirmed) {return;}
+    try {
+        await api('/admin/result-pins', { method: 'POST', body: { action: 'deletePin', id: id } });
+        await loadResultData();
+        setJambStatus('PIN deleted.', 'success');
+    } catch (err) {
+        setJambStatus(err.message || 'Could not delete the PIN.', 'error');
+    }
+};
+
 async function loadResultData() {
     try {
         resultData = await api('/admin/result-pins');
         renderResultSettings(resultData.products);
         renderResultOrders(resultData.orders);
+        renderJambEpin(resultData.jamb);
 
         var select = $('result-stock-product');
         if (select) {
@@ -646,6 +976,7 @@ async function loadResultData() {
         setResultSettingsStatus('');
     } catch (err) {
         setResultSettingsStatus(err.message, 'error');
+        setJambStatus(err.message, 'error');
     }
 }
 
@@ -738,6 +1069,7 @@ window.switchTab = async function (tabId, event) {
     if (tabId === 'enquiries') { await loadEnquiries(); }
     if (tabId === 'materials') { await loadMaterialsData(); }
     if (tabId === 'results') { await loadResultData(); }
+    if (tabId === 'jamb-epin') { await loadResultData(); }
     if (tabId === 'pins') { await loadPinHistory(); }
     if (tabId === 'orders') { await loadOrders(); }
     if (tabId === 'news') { await loadNews(); }

@@ -127,6 +127,22 @@
         .material-actions .save-btn { width: auto; margin: 0; }
         .materials-empty { text-align: center; color: #666; padding: 20px; }
 
+        /* JAMB ePIN portal management */
+        .jamb-price-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+        .jamb-price-row > label:first-child { width: 200px; font-weight: bold; }
+        .jamb-price-row input[type="number"] { width: 150px; margin: 0; }
+        .jamb-price-row .jamb-active-label { display: flex; align-items: center; gap: 6px; margin: 0; }
+        .jamb-price-row .jamb-active-label input { width: auto; margin: 0; }
+        .jamb-orders-table table { min-width: 1050px; }
+        .jamb-inventory-table table { min-width: 600px; }
+        .jamb-assign-box { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+        .jamb-assign-box select { width: auto; min-width: 140px; margin: 0; padding: 6px; }
+
+        @media (max-width: 700px) {
+            .jamb-price-row > label:first-child { width: 100%; }
+            .jamb-price-row input[type="number"] { flex: 1; min-width: 0; width: auto; }
+        }
+
         @media (max-width: 700px) {
             .result-image-controls { display: grid; grid-template-columns: 1fr; }
             .result-image-controls input[type="file"],
@@ -165,6 +181,7 @@
             <button class="tab" onclick="withButtonLoading(this, 'Loading...', () => switchTab('tutorials', event))">Tutorials</button>
             <button class="tab" onclick="withButtonLoading(this, 'Loading...', () => switchTab('materials', event))">JAMB Novels</button>
             <button class="tab" onclick="withButtonLoading(this, 'Loading...', () => switchTab('results', event))">Result PINs</button>
+            <button class="tab" onclick="withButtonLoading(this, 'Loading...', () => switchTab('jamb-epin', event))">JAMB ePIN</button>
             <button class="tab" onclick="withButtonLoading(this, 'Loading...', () => switchTab('pins', event))">PIN History</button>
             <button class="tab" onclick="withButtonLoading(this, 'Loading...', () => switchTab('orders', event))">Orders</button>
             <button class="tab" onclick="withButtonLoading(this, 'Loading...', () => switchTab('news', event))">Manage News</button>
@@ -265,6 +282,40 @@
             </table></div>
         </div>
 
+        <div id="tab-jamb-epin" class="section">
+            <h3>JAMB UTME/DE ePIN Portal</h3>
+            <p style="font-size:13px; color:#666;">Control the JAMB ePIN portal from here: set prices and optional PIN images for each type, upload PIN stock, and manage customer orders. Paystack payments reserve and assign a PIN automatically; pending orders can also be completed manually below.</p>
+            <p id="jamb-status" class="status-msg" role="status" aria-live="polite"></p>
+
+            <div class="upload-box">
+                <h4 style="margin-top:0;">Prices</h4>
+                <div id="jamb-prices-form"></div>
+                <button class="save-btn" onclick="withButtonLoading(this, 'Saving...', saveJambEpinPrices)">Save Prices</button>
+            </div>
+
+            <div class="upload-box">
+                <h4 style="margin-top:0;">PIN Inventory</h4>
+                <label for="jamb-inv-product">PIN Type</label>
+                <select id="jamb-inv-product"></select>
+                <label for="jamb-inv-lines">Paste PINs (One per line)</label>
+                <textarea id="jamb-inv-lines" rows="4" placeholder="JAM-DE-001&#10;JAM-DE-002"></textarea>
+                <button class="save-btn" onclick="withButtonLoading(this, 'Adding...', addJambEpinPins)">Upload PINs</button>
+                <h4 style="margin-top:18px;">Current Inventory</h4>
+                <div class="table-wrap jamb-inventory-table"><table>
+                    <thead><tr><th>PIN</th><th>Type</th><th>Status</th><th>Action</th></tr></thead>
+                    <tbody id="jamb-inventory-body"></tbody>
+                </table></div>
+            </div>
+
+            <div class="upload-box">
+                <h4 style="margin-top:0;">Customer Orders</h4>
+                <div class="table-wrap jamb-orders-table"><table>
+                    <thead><tr><th>Date</th><th>Order ID</th><th>Type</th><th>Customer</th><th>Profile Code</th><th>Amount</th><th>Status</th><th>PIN / Action</th></tr></thead>
+                    <tbody id="jamb-orders-body"></tbody>
+                </table></div>
+            </div>
+        </div>
+
         <div id="tab-pins" class="section">
             <div style="background:#f8f9fa; padding:15px; border-radius:8px; margin-bottom:20px;">
                 <h3>Generate Manual PIN</h3>
@@ -344,6 +395,6 @@
     </div>
 
     <script src="https://cdn.jsdelivr.net/npm/@emailjs/browser@5/dist/email.min.js"></script>
-    <script src="admin.js?v=3"></script>
+    <script src="admin.js?v=5"></script>
 </body>
 </html>

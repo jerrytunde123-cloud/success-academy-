@@ -11,6 +11,7 @@
     { "source": "/updates", "destination": "/" },
     { "source": "/tutorials", "destination": "/" },
     { "source": "/result-pins", "destination": "/" },
+    { "source": "/jamb-epin", "destination": "/" },
     { "source": "/packages", "destination": "/" },
     { "source": "/my-pins", "destination": "/" },
     { "source": "/view-content", "destination": "/" },

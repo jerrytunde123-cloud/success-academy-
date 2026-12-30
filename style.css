@@ -672,23 +672,84 @@ nav a[aria-current="page"] {
     font-weight: bold; 
 }
 
+.auto-link {
+    color: #0088cc;
+    text-decoration: underline;
+    word-break: break-word;
+}
+
 /* =========================================
    RESPONSIVE DESIGN
 ========================================= */
 @media (max-width: 768px) {
+    html { -webkit-text-size-adjust: 100%; }
+    body { overflow-x: hidden; }
+    img { max-width: 100%; }
     header { 
         flex-direction: column; 
         gap: 15px; 
         padding: 15px; 
     }
+    .logo-container { gap: 10px; }
+    .logo-container h1 { font-size: 18px; }
+    .header-logo { width: 44px; height: 44px; }
+    nav { width: 100%; display: flex; justify-content: center; }
     nav ul { 
-        flex-wrap: wrap; 
+        flex-wrap: nowrap; 
         justify-content: center; 
+        gap: 14px;
     }
+    nav a { display: inline-block; padding: 4px 2px; font-size: 13px; white-space: nowrap; }
+    .hero { padding: 50px 18px; }
     .hero h2 { 
-        font-size: 30px; 
+        font-size: 28px; 
+        line-height: 1.25;
     }
+    .hero p { font-size: 16px; }
+    .section-title { font-size: 24px; }
+    .exams-section,
+    .services-section,
+    .contact-section { padding: 32px 5%; }
     .exam-grid { 
-        grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); 
+        grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+        gap: 14px;
     }
+    main[id^="page-"]:not(#page-home) {
+        padding: 24px 4% !important;
+    }
+    .packages-container { grid-template-columns: 1fr; }
+    .package-card { padding: 22px; }
+    #page-results > div:first-child,
+    #page-packages > div:first-child {
+        flex-wrap: wrap;
+        gap: 10px;
+    }
+    .phone-number { font-size: 20px; overflow-wrap: anywhere; }
+    .social-links { flex-wrap: wrap; }
+    .social-btn { padding: 10px 15px; }
+    .contact-form { padding: 20px; }
+    .modal-content { padding: 20px; max-height: 85vh; }
+    #result-success,
+    #novel-purchase-success,
+    #tutorial-details { padding: 18px !important; }
+    #result-pin { font-size: 28px; letter-spacing: 2px; overflow-wrap: anywhere; }
+    #result-success > div[style*="display:flex"] { flex-wrap: wrap; }
+    .verify-box { padding: 20px; }
+    .verify-box input { font-size: 17px; letter-spacing: 3px; }
+    .novel-study-page { padding: 24px 4%; }
+    .novel-study-hero,
+    .novel-study-section { padding: 18px; }
+    .novel-study-card .btn-buy { width: 100%; }
+    .novel-study-chapter summary { overflow-wrap: anywhere; }
+    #news-container > div > div[style*="justify-content:space-between"] { flex-wrap: wrap; }
+}
+
+@media (max-width: 420px) {
+    .hero h2 { font-size: 25px; }
+    .exam-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+    .exam-card { padding: 15px 10px; }
+    .exam-card h3 { font-size: 14px; }
+    .package-card { padding: 18px; }
+    .btn-buy, .btn-paystack { padding: 12px 14px; }
+    .modal-content { width: 94%; padding: 16px; }
 }

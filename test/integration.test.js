@@ -104,6 +104,8 @@ const resultClaimApi = require('../lib/handlers/result-pins/claim');
 const resultVoucherApi = require('../lib/handlers/result-pins/voucher');
 const resultEmailjsApi = require('../lib/handlers/result-pins/emailjs');
 const resultEmailedApi = require('../lib/handlers/result-pins/emailed');
+const jambConfigApi = require('../lib/handlers/result-pins/jamb');
+const jambStatusApi = require('../lib/handlers/result-pins/jamb-status');
 const materialsApi = require('../api/materials/[[...route]]');
 const adminMaterialsApi = require('../lib/handlers/admin/materials');
 
@@ -1159,5 +1161,186 @@ test('admin can override JAMB novel prices and checkout uses them', async functi
             prices: [{ id: 'mat_test_novel', price: -50 }]
         }, { cookie: adminCookie }));
         assert.equal(res.statusCode, 400);
+    });
+});
+
+test('JAMB UTME/DE ePIN portal, checkout, status lookup and admin controls work end to end', async function (t) {
+    await ensureSchema();
+
+    const deviceId = 'DEV-JAMBEPIN1';
+    let adminCookie = '';
+    let reference = '';
+    let profileCode = '5500123456789';
+
+    await t.test('the JAMB config lists the three types and the public catalog keeps four cards', async function () {
+        const config = await call(jambConfigApi, { url: '/api/result-pins/jamb' });
+        assert.equal(config.statusCode, 200);
+        assert.equal(config.body.types.length, 3);
+        const prices = config.body.types.map(function (type) { return type.price; });
+        assert.deepEqual(prices, [5700, 7200, 8700]);
+        assert.equal(config.body.portalUrl, 'https://efacility.jamb.gov.ng/');
+
+        const catalog = await call(resultCatalogApi, { url: '/api/result-pins/catalog' });
+        assert.equal(catalog.statusCode, 200);
+        assert.equal(catalog.body.products.length, 4);
+        const jamb = catalog.body.products.find(function (product) { return product.id === 'jamb-epin'; });
+        assert.equal(jamb.jambPortal, true);
+        assert.equal(jamb.price, 5700);
+        assert.equal(jamb.available, 0);
+    });
+
+    await t.test('admin login and adding JAMB ePIN stock', async function () {
+        const login = await call(adminLoginApi, postOptions(
+            { password: 'test-admin-password' },
+            { 'x-forwarded-for': '10.12.0.1' }
+        ));
+        assert.equal(login.statusCode, 200);
+        adminCookie = extractCookie(login);
+
+        const add = await call(adminResultPinsApi, postOptions({
+            action: 'addPins',
+            productId: 'jamb-epin-de',
+            lines: 'JAM-DE-001\nJAM-DE-002\nJAM-DE-001'
+        }, { cookie: adminCookie }));
+        assert.equal(add.statusCode, 200);
+        assert.equal(add.body.added, 2);
+        assert.equal(add.body.skipped, 1);
+
+        const wrongType = await call(adminResultPinsApi, postOptions({
+            action: 'addPins',
+            productId: 'jamb-epin-utme-no-mock',
+            lines: 'JAM-UTME-001'
+        }, { cookie: adminCookie }));
+        assert.equal(wrongType.statusCode, 200);
+        assert.equal(wrongType.body.added, 1);
+
+        const admin = await call(adminResultPinsApi, {
+            url: '/api/admin/result-pins',
+            headers: { cookie: adminCookie }
+        });
+        assert.equal(admin.statusCode, 200);
+        assert.equal(admin.body.products.some(function (product) { return product.id === 'jamb-epin'; }), false);
+        assert.equal(admin.body.products.some(function (product) { return product.id === 'waec'; }), true);
+        assert.equal(admin.body.jamb.types.length, 3);
+        assert.equal(admin.body.jamb.stock.length, 3);
+        assert.equal(admin.body.jamb.stock.every(function (item) { return item.productId.indexOf('jamb-epin-') === 0; }), true);
+    });
+
+    await t.test('checkout requires phone and profile code and creates a JAM order', async function () {
+        const parent = await call(resultCheckoutApi, postOptions({
+            productId: 'jamb-epin',
+            email: 'jamb@example.com',
+            phone: '08012345678',
+            profileCode: profileCode,
+            deviceId: deviceId
+        }, { 'x-forwarded-for': '10.12.0.2' }));
+        assert.equal(parent.statusCode, 400);
+
+        const missingPhone = await call(resultCheckoutApi, postOptions({
+            productId: 'jamb-epin-de',
+            email: 'jamb@example.com',
+            profileCode: profileCode,
+            deviceId: deviceId
+        }, { 'x-forwarded-for': '10.12.0.3' }));
+        assert.equal(missingPhone.statusCode, 400);
+
+        const res = await call(resultCheckoutApi, postOptions({
+            productId: 'jamb-epin-de',
+            email: 'jamb@example.com',
+            phone: '08012345678',
+            profileCode: profileCode,
+            deviceId: deviceId
+        }, { 'x-forwarded-for': '10.12.0.4' }));
+        assert.equal(res.statusCode, 200);
+        assert.match(res.body.reference, /^JAM_[A-F0-9]{16}$/);
+        assert.equal(res.body.amount, 5700);
+        assert.equal(res.body.portal, 'jamb');
+        reference = res.body.reference;
+
+        const order = await db.queryOne('SELECT * FROM result_orders WHERE reference = ?', [reference]);
+        assert.equal(order.status, 'pending');
+        assert.equal(order.phone, '08012345678');
+        assert.equal(order.profileCode, profileCode);
+        assert.equal(order.productId, 'jamb-epin-de');
+    });
+
+    await t.test('status lookup by profile code shows pending and then the paid PIN', async function () {
+        const pending = await call(jambStatusApi, postOptions({
+            identifier: profileCode
+        }, { 'x-forwarded-for': '10.12.0.5' }));
+        assert.equal(pending.statusCode, 200);
+        assert.equal(pending.body.order.status, 'pending');
+        assert.equal(pending.body.order.reference, reference);
+        assert.equal(Object.prototype.hasOwnProperty.call(pending.body.order, 'pin'), false);
+
+        verifyAmount = 570000;
+        const claimed = await call(resultClaimApi, postOptions({
+            reference: reference,
+            deviceId: deviceId
+        }, { 'x-forwarded-for': '10.12.0.6' }));
+        assert.equal(claimed.statusCode, 200);
+        assert.equal(claimed.body.pin, 'JAM-DE-001');
+        assert.equal(claimed.body.isJambEpin, true);
+        assert.equal(claimed.body.jambTypeKey, 'de');
+        assert.equal(claimed.body.portal, 'jamb');
+        assert.equal(claimed.body.phone, '08012345678');
+        assert.equal(claimed.body.profileCode, profileCode);
+
+        const paid = await call(jambStatusApi, postOptions({
+            identifier: reference
+        }, { 'x-forwarded-for': '10.12.0.7' }));
+        assert.equal(paid.statusCode, 200);
+        assert.equal(paid.body.order.status, 'paid');
+        assert.equal(paid.body.order.pin, 'JAM-DE-001');
+
+        const missing = await call(jambStatusApi, postOptions({
+            identifier: 'UNKNOWN-CODE'
+        }, { 'x-forwarded-for': '10.12.0.8' }));
+        assert.equal(missing.statusCode, 404);
+    });
+
+    await t.test('admin can complete a pending JAMB order manually and edit JAMB prices', async function () {
+        const second = await call(resultCheckoutApi, postOptions({
+            productId: 'jamb-epin-de',
+            email: 'manual@example.com',
+            phone: '08098765432',
+            profileCode: '5500999888777',
+            deviceId: 'DEV-JAMBEPIN2'
+        }, { 'x-forwarded-for': '10.12.0.9' }));
+        assert.equal(second.statusCode, 200);
+        const secondRef = second.body.reference;
+
+        const assign = await call(adminResultPinsApi, postOptions({
+            action: 'assignPin',
+            reference: secondRef
+        }, { cookie: adminCookie }));
+        assert.equal(assign.statusCode, 200);
+        assert.equal(assign.body.order.status, 'paid');
+        assert.equal(assign.body.order.pin, 'JAM-DE-002');
+
+        const save = await call(adminResultPinsApi, postOptions({
+            action: 'saveProducts',
+            products: [{
+                id: 'jamb-epin-de',
+                price: 6000,
+                cost: 0,
+                portalUrl: 'https://efacility.jamb.gov.ng/',
+                instructions: 'Use on the JAMB portal.',
+                imageUrl: '',
+                active: true
+            }]
+        }, { cookie: adminCookie }));
+        assert.equal(save.statusCode, 200);
+
+        const config = await call(jambConfigApi, { url: '/api/result-pins/jamb' });
+        const de = config.body.types.find(function (type) { return type.key === 'de'; });
+        assert.equal(de.price, 6000);
+
+        const admin = await call(adminResultPinsApi, {
+            url: '/api/admin/result-pins',
+            headers: { cookie: adminCookie }
+        });
+        assert.equal(admin.body.jamb.orders.length >= 2, true);
+        assert.equal(admin.body.orders.some(function (order) { return order.productId.indexOf('jamb-epin') === 0; }), false);
     });
 });
